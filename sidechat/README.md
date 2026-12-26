@@ -28,7 +28,7 @@ With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours,
 
 Side chat is GUI only: the package has no server part. On first start, confirm Side chat when OpenCode Rune asks for its capabilities. If the tab does not appear, enable **Side chat** in **Settings › Extensions › Plugins** and reload it there or restart the app.
 
-Before installing the package, remove any zip copy or manual copy of `sidechat` (for example `%APPDATA%\rune-opencode\plugins\sidechat`): two copies of the same plugin ID make the package fail to load. The package installs into OpenCode's package cache; the dock's chat and width live in Rune's plugin data folder, outside the package, so updates keep them.
+Before installing the package, remove any zip copy or manual copy of `sidechat` (for example `%APPDATA%\rune-opencode\plugins\sidechat`). If both are present, Rune loads the local folder (Plugins shows it as Installed with that path) and the package is not what runs, so updates do not reach it until the local copy is removed. The package installs into OpenCode's package cache; the dock's chat and width live in Rune's plugin data folder, outside the package, so updates keep them.
 
 ### Manual install (zip)
 

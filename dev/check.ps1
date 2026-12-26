@@ -15,6 +15,9 @@ param(
   [string]$Root = "$env:TEMP\rune-plugin-check"
 )
 $ErrorActionPreference = 'Stop'
+$packageCheck = Join-Path $PSScriptRoot 'check-package.mjs'
+& node $packageCheck
+if ($LASTEXITCODE -ne 0) { throw 'dev/check-package.mjs failed.' }
 $exe = $Exe
 $pluginsRoot = Split-Path $PSScriptRoot -Parent
 

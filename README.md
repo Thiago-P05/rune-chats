@@ -51,7 +51,7 @@ With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours,
 
 On first start, confirm Side chat when OpenCode Rune asks for its `server-write` capability: it is needed to fork or create sessions, send prompts and answer questions on the OpenCode server. The switch is in **Settings › Extensions › Plugins**; use Reload there or restart the app if the tab does not appear. Then open a session and run **Fork side chat** (`Ctrl+Alt+S`) or **Open beside** (`Ctrl+Alt+D`).
 
-**Coming from a zip or manual copy?** Remove `%APPDATA%\rune-opencode\plugins\sidechat` (and any copy enabled with `--plugin-dir`) before installing the package. Two copies of the same plugin ID make the package fail to load. Never enable the plugin from the profile and from `--plugin-dir` at once.
+**Coming from a zip or manual copy?** Remove `%APPDATA%\rune-opencode\plugins\sidechat` (and any copy enabled with `--plugin-dir`) before installing the package. If a local copy and the package are both present, Rune loads the local `Installed` copy and shows that path in **Settings › Extensions › Plugins**, so the package and its updates are bypassed until the local copy is removed. Never enable the plugin from the profile and from `--plugin-dir` at once.
 
 **Manual install (zip):** download `sidechat-*.zip` from the [latest release](https://github.com/anak1n-twelf/rune-sidechat/releases/latest) and extract it into `%APPDATA%\rune-opencode\plugins` (or clone into `~/.config/opencode/plugins/` or add a local path to `"plugins"` in `opencode.jsonc`), then enable **Side chat** in **Settings › Extensions › Plugins**.
 
@@ -66,7 +66,7 @@ Install the Side chat plugin for OpenCode Rune on this Windows machine.
 
 Source: https://github.com/anak1n-twelf/rune-sidechat (branch main)
 
-1. Check for an old manual copy at %APPDATA%\rune-opencode\plugins\sidechat. If it is a junction or reparse point, stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the package fails with a duplicate plugin ID while it exists.
+1. Check for an old manual copy at %APPDATA%\rune-opencode\plugins\sidechat. If it is a junction or reparse point, stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; while both exist, Rune loads the local folder instead of the package, so updates would not apply.
 2. Run: opencode plugin add github:anak1n-twelf/rune-sidechat#main
    If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
 3. Do not edit other plugins, and do not touch ~/.config/opencode apart from the entry opencode plugin add creates. Do not start, restart or reconfigure Rune. Report the installed version and tell me to confirm Side chat when OpenCode Rune asks for its capabilities, and to reload it in Settings > Extensions > Plugins (or restart Rune) if needed.

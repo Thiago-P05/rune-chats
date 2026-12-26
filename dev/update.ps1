@@ -50,13 +50,70 @@ function Get-InstalledVersion {
 
 # An opencode package install lives in OpenCode's cache, not in $PluginsDir. Its global config entry is the
 # reliable sign that it is active: a zip copy next to it would be a duplicate plugin ID.
+function Remove-JsonComments {
+  param([string]$Text)
+  $sb = New-Object System.Text.StringBuilder
+  $inString = $false
+  $escape = $false
+  $i = 0
+  while ($i -lt $Text.Length) {
+    $c = $Text[$i]
+    if ($inString) {
+      [void]$sb.Append($c)
+      if ($escape) { $escape = $false }
+      elseif ($c -eq '\') { $escape = $true }
+      elseif ($c -eq '"') { $inString = $false }
+      $i++
+      continue
+    }
+    if ($c -eq '"') { $inString = $true; [void]$sb.Append($c); $i++; continue }
+    if ($c -eq '/' -and $i + 1 -lt $Text.Length) {
+      $next = $Text[$i + 1]
+      if ($next -eq '/') {
+        $i += 2
+        while ($i -lt $Text.Length -and $Text[$i] -ne "`n" -and $Text[$i] -ne "`r") { $i++ }
+        continue
+      }
+      if ($next -eq '*') {
+        $i += 2
+        while ($i + 1 -lt $Text.Length -and -not ($Text[$i] -eq '*' -and $Text[$i + 1] -eq '/')) { $i++ }
+        $i += 2
+        continue
+      }
+    }
+    [void]$sb.Append($c)
+    $i++
+  }
+  return $sb.ToString()
+}
+
+# Only an active package spec counts: github:/git+ pointing at rune-sidechat, or the package name itself.
+# Local folder paths and commented-out lines do not block the zip updater.
+function Test-PackageEntry {
+  param([string]$Entry)
+  $value = $Entry.Trim()
+  if ($value -match '^github:(?:[^#?]*/)?rune-sidechat(?:[#?].*)?$') { return $true }
+  if ($value -match '^git\+[^#?]*/rune-sidechat(?:\.git)?(?:[#?].*)?$') { return $true }
+  if ($value -match '^rune-sidechat(?:@[^/]+)?$') { return $true }
+  return $false
+}
+
 function Get-PackageConfig {
   $configDir = if ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME "opencode" } else { Join-Path $env:USERPROFILE ".config\opencode" }
   foreach ($name in @("opencode.jsonc", "opencode.json")) {
     $file = Join-Path $configDir $name
     if (Test-Path $file) {
       $text = Get-Content $file -Raw -ErrorAction SilentlyContinue
-      if ($text -and $text -match '(?s)"plugins?"\s*:\s*\[[^\]]*rune-sidechat') { return $file }
+      if (-not $text) { continue }
+      $clean = Remove-JsonComments $text
+      $array = [regex]::Match($clean, '(?s)"plugins?"\s*:\s*\[(.*?)\]')
+      if (-not $array.Success) { continue }
+      $entries = [regex]::Matches($array.Groups[1].Value, '"((?:\\.|[^"\\])*)"')
+      foreach ($entry in $entries) {
+        $raw = $entry.Groups[1].Value
+        try { $value = [regex]::Unescape($raw) } catch { $value = $raw }
+        if (Test-PackageEntry $value) { return $file }
+      }
     }
   }
   return $null
