@@ -1,0 +1,24 @@
+{
+  "name": "rune-sidechat",
+  "version": "0.5.1",
+  "description": "Two projects, two chats, one window: a second chat column with any project and session, plus side chats that fork the thread you are in.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anak1n-twelf/rune-sidechat.git"
+  },
+  "exports": {
+    "./gui-experimental": "./sidechat/plugin.toml"
+  },
+  "files": [
+    "sidechat/plugin.toml",
+    "sidechat/*.js",
+    "sidechat/locales/en.json",
+    "sidechat/locales/es.json",
+    "sidechat/icons/comment.svg",
+    "sidechat/LICENSE",
+    "sidechat/README.md",
+    "sidechat/README.es.md",
+    "sidechat/CHANGELOG.md"
+  ]
+}
