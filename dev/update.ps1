@@ -1,12 +1,15 @@
 <#
 .SYNOPSIS
-  Installs or updates the Side chat plugin from its GitHub releases.
+  Installs or updates a zip copy of the Side chat plugin from its GitHub releases.
 
 .DESCRIPTION
-  Rune does not update plugins; it only updates the app. This script downloads the latest release asset
-  (sidechat-<version>.zip), backs up the installed folder, and replaces it. The dock's chat and its width live in the plugin data folder, outside the plugin folder, so they are never touched.
+  For zip installs only. Rune does not update plugins; it only updates the app. This script downloads the latest
+  release asset (sidechat-<version>.zip), backs up the installed folder, and replaces it. The dock's chat and its
+  width live in the plugin data folder, outside the plugin folder, so they are never touched.
 
-  It refuses to replace a junction (the development setup); update that checkout with git instead.
+  It refuses to replace a junction or reparse point (the development setup); update that checkout with git instead.
+  It also refuses to run while Side chat is installed as an opencode package (opencode plugin add), because a zip
+  copy next to the package is a second plugin with the same ID: update the package with opencode plugin update.
 
 .PARAMETER PluginsDir
   The Rune plugins folder. Default: %APPDATA%\rune-opencode\plugins
@@ -15,10 +18,10 @@
   GitHub repository. Default: anak1n-twelf/rune-sidechat
 
 .PARAMETER Check
-  Only print the installed and latest versions.
+  Only print the installed and latest versions. Reports a package install instead of updating.
 
 .PARAMETER Force
-  Replace even when the installed version looks current, or when the target is a junction.
+  Replace even when the installed version looks current. Never replaces a junction, reparse point or package install.
 
 .EXAMPLE
   pwsh dev/update.ps1 -Check
@@ -45,6 +48,37 @@ function Get-InstalledVersion {
   return "unknown"
 }
 
+# An opencode package install lives in OpenCode's cache, not in $PluginsDir. Its global config entry is the
+# reliable sign that it is active: a zip copy next to it would be a duplicate plugin ID.
+function Get-PackageConfig {
+  $configDir = if ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME "opencode" } else { Join-Path $env:USERPROFILE ".config\opencode" }
+  foreach ($name in @("opencode.jsonc", "opencode.json")) {
+    $file = Join-Path $configDir $name
+    if (Test-Path $file) {
+      $text = Get-Content $file -Raw -ErrorAction SilentlyContinue
+      if ($text -and $text -match '(?s)"plugins?"\s*:\s*\[[^\]]*rune-sidechat') { return $file }
+    }
+  }
+  return $null
+}
+
+$packageConfig = Get-PackageConfig
+if ($packageConfig) {
+  $msg = "Side chat is installed as an opencode package (listed in $packageConfig). This script only updates zip installs under $PluginsDir; a zip copy next to the package would be a duplicate plugin ID. Use 'opencode plugin update' for the package, or remove it first with 'opencode plugin remove github:anak1n-twelf/rune-sidechat#main'."
+  if ($Check) {
+    Write-Host $msg
+    return
+  }
+  throw $msg
+}
+
+if (Test-Path $target) {
+  $item = Get-Item $target -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$target is a junction or reparse point (development setup). Update that checkout with git instead; this script never replaces it."
+  }
+}
+
 Write-Host "Querying https://github.com/$Repo/releases/latest ..."
 $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
 $asset = $release.assets | Where-Object { $_.name -match '^sidechat-.*\.zip$' } | Select-Object -First 1
@@ -59,13 +93,6 @@ if ($Check) { return }
 if ($installed -eq $release.tag_name.TrimStart("v") -and -not $Force) {
   Write-Host "Already up to date. Use -Force to reinstall."
   return
-}
-
-if (Test-Path $target) {
-  $item = Get-Item $target -Force
-  if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not $Force) {
-    throw "$target is a junction (development setup). Update that checkout with git, or pass -Force to replace the junction with a copy."
-  }
 }
 
 $tmp = Join-Path $env:TEMP ("rune-sidechat-update-" + [guid]::NewGuid().ToString("N"))
@@ -94,12 +121,7 @@ if (Test-Path $target) {
   $backup = Join-Path $backups ("sidechat-" + $stamp)
   Copy-Item $target $backup -Recurse -Force
   Write-Host "Backup: $backup"
-  if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Remove-Item $target -Recurse -Force
-  } else {
-    # Remove the junction itself, not its contents.
-    cmd /c rmdir "$target" | Out-Null
-  }
+  Remove-Item $target -Recurse -Force
 }
 
 New-Item -ItemType Directory -Force $PluginsDir | Out-Null

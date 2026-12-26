@@ -43,11 +43,17 @@ One limit to know: plugin editors are text fields, so pasting an image into the 
 
 ## Install
 
-1. Copy `sidechat/` into your Rune plugins folder, **or** start Rune with `--plugin-dir` pointing at the folder that contains it. Never both.
-   - Plugins folder: `%APPDATA%\rune-opencode\plugins\sidechat`.
-   - Or the folder you passed to `--plugin-dir`.
-2. Restart Rune and open **Settings › Extensions › Plugins** to enable **Side chat**. On Rune 1.1.1 and later the app asks you to approve the `server-write` capability: it is needed to fork or create sessions, send prompts and answer questions on the OpenCode server.
-3. Open a session and run **Fork side chat** (`Ctrl+Alt+S`) or **Open beside** (`Ctrl+Alt+D`).
+```sh
+opencode plugin add github:anak1n-twelf/rune-sidechat#main
+```
+
+With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours, installs a newer commit and reloads the plugin. Without `#main`, run `opencode plugin update`. Remove the package with `opencode plugin remove github:anak1n-twelf/rune-sidechat#main`. Side chat is GUI only: the package has no server part.
+
+On first start, confirm Side chat when OpenCode Rune asks for its `server-write` capability: it is needed to fork or create sessions, send prompts and answer questions on the OpenCode server. The switch is in **Settings › Extensions › Plugins**; use Reload there or restart the app if the tab does not appear. Then open a session and run **Fork side chat** (`Ctrl+Alt+S`) or **Open beside** (`Ctrl+Alt+D`).
+
+**Coming from a zip or manual copy?** Remove `%APPDATA%\rune-opencode\plugins\sidechat` (and any copy enabled with `--plugin-dir`) before installing the package. Two copies of the same plugin ID make the package fail to load. Never enable the plugin from the profile and from `--plugin-dir` at once.
+
+**Manual install (zip):** download `sidechat-*.zip` from the [latest release](https://github.com/anak1n-twelf/rune-sidechat/releases/latest) and extract it into `%APPDATA%\rune-opencode\plugins` (or clone into `~/.config/opencode/plugins/` or add a local path to `"plugins"` in `opencode.jsonc`), then enable **Side chat** in **Settings › Extensions › Plugins**.
 
 Requirements: **Windows**, **OpenCode Rune 1.22+**. Full guide in [`sidechat/README.md`](sidechat/README.md).
 
@@ -58,32 +64,32 @@ Copy this prompt into OpenCode (or any agent with shell access) on the Windows m
 ```text
 Install the Side chat plugin for OpenCode Rune on this Windows machine.
 
-Source: https://github.com/anak1n-twelf/rune-sidechat (latest release)
-Target: %APPDATA%\rune-opencode\plugins\sidechat
+Source: https://github.com/anak1n-twelf/rune-sidechat (branch main)
 
-1. Read the latest release with the GitHub API. Pick the asset named sidechat-*.zip and download it to a temp folder.
-2. Check that the zip contains sidechat/plugin.toml and sidechat/init.js, and read the version from plugin.toml.
-3. If the target exists and is a junction or reparse point, stop and tell me: that is a development checkout and I should update it with git pull instead. Do not replace it.
-4. If the target exists as a normal folder, copy it to %APPDATA%\rune-opencode\plugin-backups\sidechat-<timestamp> first.
-5. Replace the target with the sidechat/ folder from the zip.
-6. Do not touch %USERPROFILE%\.config\opencode. Do not start, restart or reconfigure Rune.
-7. Report the installed version and tell me to reload: Settings > Extensions > Plugins > Side chat > Reload (or restart Rune).
+1. Check for an old manual copy at %APPDATA%\rune-opencode\plugins\sidechat. If it is a junction or reparse point, stop and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the package fails with a duplicate plugin ID while it exists.
+2. Run: opencode plugin add github:anak1n-twelf/rune-sidechat#main
+   If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
+3. Do not edit other plugins, and do not touch ~/.config/opencode apart from the entry opencode plugin add creates. Do not start, restart or reconfigure Rune. Report the installed version and tell me to confirm Side chat when OpenCode Rune asks for its capabilities, and to reload it in Settings > Extensions > Plugins (or restart Rune) if needed.
 
-If anything fails, stop and show me the error. Do not delete anything outside the target and the backup folder.
+If anything fails, stop and show me the error.
 ```
 
 The agent needs PowerShell and network access; no admin rights.
 
 ## Updating
 
-Rune updates the app, not its plugins: a plugin is a folder the host reads at startup. A new release is installed by replacing the `sidechat` folder and reloading (**Settings › Extensions › Plugins › Side chat › Reload**). The dock's chat and width live in the plugin's data folder, outside the plugin, so they survive. From a checkout:
+With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours, installs a newer commit and reloads the plugin; if the new version fails to load, the previous one stays running and installed. Without `#main`, run `opencode plugin update`. Remove the package with `opencode plugin remove github:anak1n-twelf/rune-sidechat#main`.
+
+The dock's chat and width live in Rune's plugin data folder, outside the package folder, so updates keep them. Side chat stores no memory or agent files under `~/.config/opencode`.
+
+A zip install is updated by replacing the `sidechat` folder and reloading (**Settings › Extensions › Plugins › Side chat › Reload**). From a checkout, `dev/update.ps1` is for zip installs only:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File dev/update.ps1 -Check
 powershell -ExecutionPolicy Bypass -File dev/update.ps1
 ```
 
-It downloads the latest release, backs up the installed folder, replaces it and prints the reload step. It refuses to replace a junction (the development setup).
+It downloads the latest release, backs up the installed folder, replaces it and prints the reload step. It refuses to replace a junction or reparse point (the development setup) and refuses to run while Side chat is installed as a package; use `opencode plugin update` for the package instead.
 
 ## Repository layout
 

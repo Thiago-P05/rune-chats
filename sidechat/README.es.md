@@ -20,10 +20,24 @@
 
 ## Instalar
 
+```sh
+opencode plugin add github:anak1n-twelf/rune-sidechat#main
+```
+
+Con `#main`, OpenCode Desktop busca actualizaciones al arrancar y cada 24 horas, instala un commit más nuevo y recarga el plugin; si la versión nueva no carga, la anterior sigue instalada. Sin `#main`, ejecuta `opencode plugin update`. Quita el paquete con `opencode plugin remove github:anak1n-twelf/rune-sidechat#main`.
+
+Side chat es solo de GUI: el paquete no tiene parte de servidor. Al arrancar por primera vez, confirma Side chat cuando OpenCode Rune pida sus capabilities. Si la pestaña no aparece, activa **Side chat** en **Settings › Extensions › Plugins** y recárgalo ahí o reinicia la app.
+
+Antes de instalar el paquete, elimina cualquier copia del zip o copia manual de `sidechat` (por ejemplo `%APPDATA%\rune-opencode\plugins\sidechat`): dos copias del mismo ID de plugin hacen que el paquete no cargue. El paquete se instala en la caché de paquetes de OpenCode; el chat y el ancho del dock viven en la carpeta de datos del plugin de Rune, fuera del paquete, así que las actualizaciones los conservan.
+
+### Instalación manual (zip)
+
 1. Copia esta carpeta en la carpeta de plugins de Rune:
    - Windows: `%APPDATA%\rune-opencode\plugins\sidechat`
 2. Abre **Settings › Extensions › Plugins** y activa **Side chat**.
 3. Recarga la app si la pestaña no aparece.
+
+`dev/update.ps1` del repositorio es solo para estas instalaciones zip: descarga el último zip de la release y reemplaza esa carpeta. Se niega a reemplazar un junction y a ejecutarse mientras Side chat está instalado como paquete.
 
 Requiere OpenCode Rune 1.22 o superior (contrato de API de plugins 1.22). El plugin trae los módulos `.js` que cargan Rune dev-1391 y posteriores. El árbol `.luau` se retiró el 2026-12-08.
 
