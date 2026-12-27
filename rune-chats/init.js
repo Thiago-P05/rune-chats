@@ -1,6 +1,5 @@
-// Side chat: forks the routed session into a side chat that opens beside it, drawn as a session page (timeline,
-// add, the agent and model pickers, Send/Stop) with a composer of its own. The main thread keeps working and never
-// sees what is asked there. Port of the opencode-sidechat Desktop GUI plugin's fork semantics.
+// Rune Chats: several chats in one window. Columns beside the main chat, each with a session of its own drawn as a
+// session page (timeline, add, the agent and model pickers, Send/Stop) with a composer of its own.
 //
 // Port notes (Luau -> Psychoscript): every function that reaches `Server.RequestAsync`, `Menu.OpenAsync`,
 // `Workspace.PickFileAsync` or `task.wait` is `async` and awaited by its callers up to the handler, task or command.
@@ -14,8 +13,6 @@ const picker = require("./picker");
 const feed = require("./feed");
 const dock = require("./dock");
 
-// The instance panel that holds one tab per side chat; a tab's instance id is the fork's session id.
-const PANEL = "chat";
 // While a reply is due and no event says so, read its newest messages this often.
 const POLL_SECONDS = 1.5;
 // Coalesces bursts of events into one read, and a stream's words into one redraw.
@@ -37,40 +34,14 @@ module.exports = plugin.defineWindow((ctx) => {
 	const servers = ctx.GetService("Servers");
 	const sessions = ctx.GetService("Sessions");
 	const app = ctx.GetService("App");
-	const layout = ctx.GetService("Layout");
 	const menu = ctx.GetService("Menu");
 	const popover = ctx.GetService("Popover");
 	const system = ctx.GetService("System");
 	const toast = ctx.GetService("Toast");
-	const store = ctx.GetService("Store");
 
-	// The composer pill a reader put away, per thread: how many side chats it had then. It comes back
-	// once the thread gets another one, or with "Show side chats".
-	const hiddenPills = store.Value("hiddenPills", {});
-	function pillHidden(sessionId, count) {
-		const all = hiddenPills.Get();
-		const at = isTable(all) ? all[sessionId] : undefined;
-		return typeof at === "number" && count <= at;
-	}
-	function setPillHidden(sessionId, count) {
-		const all = hiddenPills.Get();
-		const nextValue = {};
-		if (isTable(all)) {
-			for (const [key, value] of Object.entries(all)) {
-				nextValue[key] = value;
-			}
-		}
-		if (count === undefined || count === null) {
-			delete nextValue[sessionId];
-		} else {
-			nextValue[sessionId] = count;
-		}
-		hiddenPills.Set(nextValue);
-	}
 	const contractMatch = /^(\d+)\.(\d+)/.exec(String(ctx.contract ?? ""));
 	const cmajor = contractMatch ? Number(contractMatch[1]) : NaN;
 	const cminor = contractMatch ? Number(contractMatch[2]) || 0 : 0;
-	const canDismissPill = cmajor === 1 && cminor >= 16;
 	// System:PickFileAsync arrived in 1.15; before it, Add takes a path typed into a popover. Probed too: a host
 	// may report the contract without the method.
 	const workspace = ctx.GetService("Workspace");
@@ -82,43 +53,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function t(key, args) {
 		return i18n.T(key, args);
-	}
-
-	// 1.22 hides a side chat with Sessions.SetOwner instead of archiving its session. Older hosts lack the
-	// method, so the archive calls stay as the fallback there.
-	const canSetOwner = typeof sessions.SetOwner === "function";
-
-	// Marks or clears this plugin's ownership of a session; true when the host accepted it.
-	function ownSession(id, spec) {
-		if (typeof sessions.SetOwner !== "function") {
-			return false;
-		}
-		try {
-			sessions.SetOwner(id, spec);
-			return true;
-		} catch (e) {
-			return false;
-		}
-	}
-
-	// Ownership lasts as long as the window, so each start hides the side chats again, all but those whose tab was
-	// closed: they were given back to the session list.
-	const released = ctx.GetService("Store").Value("released", {});
-	function releasedNow() {
-		const value = released.Get();
-		return isTable(value) ? value : {};
-	}
-	function hideChat(id) {
-		if (releasedNow()[id]) {
-			const next = { ...releasedNow() };
-			delete next[id];
-			released.Set(next);
-		}
-		return ownSession(id, { hideFromList: true, badge: "side" });
-	}
-	function giveBack(id) {
-		released.Set({ ...releasedNow(), [id]: true });
-		ownSession(id, null);
 	}
 
 	// The session the window is on: the current route in 1.22, else the routed session.
@@ -156,15 +90,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Redraws whatever reads plugin state; its version goes into memo versions.
 	const changed = ctx.CreateSignal();
-	// Bumped when the list of side chats on the server changes (one started, the sweep archived some).
+	// Bumped when the server's list of sessions changes.
 	let listVersion = 0;
 	let disposed = false;
 	ctx.Disposing.Connect(() => {
 		disposed = true;
 	});
-
-	const ARCHIVED = "/api/session?archived=true&limit=200&order=desc";
-	const ACTIVE = "/api/session?archived=false&limit=200&order=desc";
 
 	const chats = {};
 
@@ -278,7 +209,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Reads -------------------------------------------------------------------------------------------------
 
-	// The fork's session info, safe in a render or a tab list: a cached read that redraws when it lands.
+	// The session's info, safe in a render: a cached read that redraws when it lands.
 	// Returns [info, status].
 	function infoFor(id) {
 		const state = chatFor(id);
@@ -294,12 +225,6 @@ module.exports = plugin.defineWindow((ctx) => {
 			state.info = model.object(resource.json);
 		}
 		return [state.info, resource.status];
-	}
-
-	function metaFor(id) {
-		const state = chatFor(id);
-		const info = infoFor(id)[0];
-		return model.readMeta(info) ?? state.meta;
 	}
 
 	function oldestFirst(json) {
@@ -466,88 +391,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		return [lists[key] ?? [], resource.status];
 	}
 
-	// Rune unarchives a fork while processing a prompt. Both lists can contain reopenable side chats.
-	function collectSideChats(parentId, archived, active) {
-		const out = [];
-		const seen = {};
-		for (const list of [model.items(archived), model.items(active)]) {
-			for (const info of list) {
-				const meta = model.readMeta(info);
-				if (meta && meta.parent === parentId && typeof info.id === "string" && !seen[info.id]) {
-					seen[info.id] = true;
-					out.push({ info, created: meta.created, id: info.id });
-				}
-			}
-		}
-		// Newest first; equal times by id, descending.
-		out.sort((a, b) => {
-			if (a.created === b.created) {
-				return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
-			}
-			return a.created > b.created ? -1 : 1;
-		});
-		return out;
-	}
-
-	function sideChatsOf(parentId) {
-		const archived = server.Resource(ARCHIVED, listVersion);
-		const active = server.Resource(ACTIVE, listVersion);
-		return collectSideChats(parentId, archived.json, active.json);
-	}
-
 	// Actions -------------------------------------------------------------------------------------------------
-
-	function openChat(parentId, forkId, background) {
-		const options = { sessionId: parentId, instance: forkId };
-		if (background !== undefined) {
-			options.background = background;
-		}
-		layout.OpenPanel(PANEL, options);
-	}
-
-	// The server makes a side chat active for a prompt. On hosts without SetOwner, put it back in the archive
-	// when that turn has ended; 1.22 keeps it hidden with ownership instead.
-	function archiveAfterTurn(state) {
-		if (canSetOwner || state.archiveScheduled || disposed) {
-			return;
-		}
-		const serverKey = servers.Current();
-		state.archiveScheduled = true;
-		task.delay(EVENT_COALESCE, async () => {
-			state.archiveScheduled = false;
-			if (disposed || state.sending || state.busy || servers.Current() !== serverKey) {
-				return;
-			}
-			const [, err] = await request("PATCH", `/api/session/${enc(state.id)}`, { archived: true }, state.server);
-			if (!err && !disposed) {
-				state.infoVersion += 1;
-				listVersion += 1;
-				changed.Fire();
-			}
-		});
-	}
-
-	// Names the tab and the session after the first question, so both read like what was asked.
-	async function nameAfter(id, text) {
-		const state = chatFor(id);
-		const meta = metaFor(id);
-		if (!meta || meta.asked) {
-			return;
-		}
-		const asked = model.preview(text, 80);
-		const named = { parent: meta.parent, after: meta.after, created: meta.created, asked };
-		state.meta = named;
-		const metadata = model.withMeta(state.info && state.info.metadata, named);
-		const [, err] = await request("PATCH", `/api/session/${enc(id)}`, {
-			title: t("session.title", { title: model.preview(text, 60) }),
-			metadata,
-		}, state.server);
-		if (!err) {
-			state.infoVersion += 1;
-			listVersion += 1;
-			changed.Fire();
-		}
-	}
 
 	// The session a draft becomes, or undefined when the server refused it.
 	async function createSession(state) {
@@ -636,11 +480,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (state.completed === completed) {
 			state.busy = true;
 			state.due = clock() + 45;
-		} else {
-			archiveAfterTurn(state);
 		}
 		refresh(id);
-		await nameAfter(id, text);
 	}
 
 	async function stop(id) {
@@ -725,7 +566,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		zip: "application/zip",
 	};
 
-	// Adds a path to a side chat's next prompt; the server reads the file by path.
+	// Adds a path to a chat's next prompt; the server reads the file by path.
 	function addPath(state, raw) {
 		const path = model.trim(raw ?? "");
 		if (path === "") {
@@ -868,184 +709,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		await modelPicker.open(id);
 	}
 
-	/*
-		Forks a session into a side chat: the fork carries the whole conversation as context, opens beside it with
-		a composer of its own, and the main thread keeps working without ever seeing it. `parentId` defaults to the
-		routed session; with `question`, it is asked right away (`/side <question>`).
-	*/
-	let starting = false;
-	async function start(parentId, question) {
-		const routed = sessions.Routed();
-		let parent = routed;
-		if (typeof parentId === "string" && parentId !== "") {
-			const known = sessions.Get(parentId);
-			if (known) {
-				parent = known;
-			} else if (routed && routed.id === parentId) {
-				parent = routed;
-			} else {
-				parent = { id: parentId, title: "" };
-			}
-		}
-		if (!parent || typeof parent.id !== "string" || parent.id === "") {
-			toast.Info(t("toast.noSession"));
-			return;
-		}
-		if (starting) {
-			return;
-		}
-		starting = true;
-		const busy = toast.Show({ title: t("toast.starting"), variant: "loading", persistent: true });
-		function finish() {
-			busy.Dismiss();
-			starting = false;
-		}
-		function fail(err) {
-			finish();
-			toast.Show({ title: t("toast.failed"), description: err, variant: "error" });
-		}
-
-		const [head, headErr] = await request("GET", `/api/session/${enc(parent.id)}/message?limit=1&order=desc`);
-		if (headErr) {
-			return fail(headErr);
-		}
-		if (model.items(head).length === 0) {
-			finish();
-			toast.Show({ title: t("toast.empty"), description: t("toast.empty.body") });
-			return;
-		}
-		const [fork, forkErr] = await request("POST", `/api/session/${enc(parent.id)}/fork`, {});
-		if (forkErr || !isTable(fork) || typeof fork.id !== "string") {
-			return fail(forkErr);
-		}
-		const forkId = fork.id;
-		// Everything up to the fork's last message is inherited context; the tab shows what comes after.
-		const [tail] = await request("GET", `/api/session/${enc(forkId)}/message?limit=1&order=desc`);
-		const last = model.items(tail)[0];
-		const meta = {
-			parent: parent.id,
-			after: last && typeof last.id === "string" ? last.id : undefined,
-			created: model.now(),
-		};
-		const parentTitle = typeof parent.title === "string" && parent.title !== "" ? parent.title : t("session.untitled");
-		const title = t("session.title", { title: model.preview(parentTitle, 60) });
-		const metadata = model.withMeta(fork.metadata, meta);
-		const body = { title, metadata };
-		if (!canSetOwner) {
-			// Older host: archived: a side chat stays out of the session list; it lives under its parent here.
-			body.archived = true;
-		}
-		const [, patchErr] = await request("PATCH", `/api/session/${enc(forkId)}`, body);
-		if (patchErr) {
-			return fail(patchErr);
-		}
-		if (canSetOwner) {
-			// 1.22: hidden from the session list with a short badge, without archiving the fork.
-			const owned = hideChat(forkId);
-			if (!owned) {
-				// The host rejected SetOwner: fall back to archiving so the fork stays out of the list.
-				await request("PATCH", `/api/session/${enc(forkId)}`, { archived: true });
-			}
-		}
-		const state = chatFor(forkId);
-		state.meta = meta;
-		fork.title = title;
-		fork.metadata = metadata;
-		state.info = fork;
-		listVersion += 1;
-		finish();
-		openChat(parent.id, forkId);
-		changed.Fire();
-		if (typeof question === "string" && model.trim(question) !== "") {
-			await send(forkId, question);
-		}
-	}
-
-	// Reopens the routed session's side chats as tabs, the newest selected. Starts one when there is none.
-	async function showAll() {
-		const routed = sessions.Routed();
-		if (!routed) {
-			toast.Info(t("toast.noSession"));
-			return;
-		}
-		const serverKey = servers.Current();
-		const [archived, archivedErr] = await request("GET", ARCHIVED);
-		if (disposed || servers.Current() !== serverKey) {
-			return;
-		}
-		const [active, activeErr] = await request("GET", ACTIVE);
-		if (disposed || servers.Current() !== serverKey) {
-			return;
-		}
-		const found = collectSideChats(routed.id, archived, active);
-		const err = archivedErr ?? activeErr;
-		if (found.length === 0) {
-			if (err) {
-				toast.Show({ title: t("toast.failed"), description: err, variant: "error" });
-			} else {
-				const now = sessions.Routed();
-				if (now && now.id === routed.id) {
-					await start();
-				}
-			}
-			return;
-		}
-		// Oldest first in the background; the newest (first in the list) last and selected.
-		for (let index = found.length - 1; index >= 0; index--) {
-			openChat(routed.id, found[index].id, index > 0);
-		}
-	}
-
-	/*
-		Once per server, every unarchived session that carries side chat metadata leaves the session list again: with
-		SetOwner on 1.22, archived on older hosts.
-	*/
-	const swept = {};
-	async function sweep() {
-		const key = servers.Current() ?? "local";
-		if (disposed || swept[key] || (!canSetOwner && !server.CanWrite())) {
-			return;
-		}
-		swept[key] = true;
-		const [list, err] = await request("GET", ACTIVE);
-		if (err) {
-			delete swept[key];
-			return;
-		}
-		let archived = 0;
-		for (const info of model.items(list)) {
-			if (disposed || (servers.Current() ?? "local") !== key) {
-				delete swept[key];
-				return;
-			}
-			if (!isTable(info)) {
-				continue;
-			}
-			if (canSetOwner) {
-				if (model.readMeta(info) && !releasedNow()[info.id]) {
-					ownSession(info.id, { hideFromList: true, badge: "side" });
-				}
-				continue;
-			}
-			const isArchived = isTable(info.time) && info.time.archived !== undefined && info.time.archived !== null;
-			const session = typeof info.id === "string" ? sessions.Get(info.id) : null;
-			if (model.readMeta(info) && !isArchived && !(session && session.busy)) {
-				const [, patchErr] = await request("PATCH", `/api/session/${enc(info.id)}`, { archived: true });
-				if (!patchErr) {
-					archived += 1;
-				}
-			}
-		}
-		if (archived > 0) {
-			listVersion += 1;
-			changed.Fire();
-		}
-	}
-	task.delay(canSetOwner ? 0.1 : 4, sweep);
-	sessions.RoutedChanged.Connect(() => {
-		task.delay(1, sweep);
-	});
-
 	// Live updates ------------------------------------------------------------------------------------------
 
 	const DONE = {
@@ -1097,9 +760,6 @@ module.exports = plugin.defineWindow((ctx) => {
 			state.completed += 1;
 			state.askers = {};
 			state.asks += 1;
-			if (state.meta || model.readMeta(state.info)) {
-				archiveAfterTurn(state);
-			}
 		}
 		if (INFO[event.type]) {
 			state.infoVersion += 1;
@@ -1186,13 +846,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		changed,
 		chatFor,
 		infoFor,
-		metaFor,
 		messagesFor,
 		permissionsFor,
 		send,
 		stop,
 		reply,
-		start,
 		attach,
 		detach,
 		pickAgent,
@@ -1255,108 +913,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		second.fresh(directory, key, seed);
 	}
 
-	ctx.AddPanel({
-		id: PANEL,
-		title: t("panel.title"),
-		description: t("panel.description"),
-		icon: "comment",
-		width: 460,
-		// Side chats open from the command, the + menu item and the composer pill, which fork first.
-		launcher: false,
-		list: (_sessionId, open) => {
-			// Each untitled side chat's number comes from when it was made, not from its place in the strip, so a
-			// dragged tab keeps its label.
-			const entries = [];
-			const ids = Array.isArray(open) ? open : Object.values(open ?? {});
-			for (let i0 = 0; i0 < ids.length; i0++) {
-				const id = ids[i0];
-				const meta = metaFor(id);
-				// Taskgraph opens a subagent here: it has no side chat metadata, so its own title
-				// names the tab instead of the generic "Side chat".
-				const info = infoFor(id)[0];
-				entries.push({
-					id,
-					meta,
-					infoTitle: info && typeof info.title === "string" ? info.title : "",
-					created: meta ? meta.created : Infinity,
-					position: i0 + 1,
-				});
-			}
-			const ranked = [...entries];
-			ranked.sort((a, b) => {
-				if (a.created !== b.created) {
-					return a.created < b.created ? -1 : 1;
-				}
-				return a.position - b.position;
-			});
-			const rank = {};
-			for (let i0 = 0; i0 < ranked.length; i0++) {
-				rank[ranked[i0].id] = i0 + 1;
-			}
-			const tabs = [];
-			for (const entry of entries) {
-				let title;
-				if (entry.meta && entry.meta.asked) {
-					title = model.preview(entry.meta.asked, 26);
-				} else if (!entry.meta && entry.infoTitle) {
-					title = model.preview(entry.infoTitle, 26);
-				} else if (rank[entry.id] > 1) {
-					title = t("tab.numbered", { n: rank[entry.id] });
-				} else {
-					title = t("tab.title");
-				}
-				tabs.push({ instance: entry.id, title, icon: "comment" });
-			}
-			return tabs;
-		},
-		render,
-		// Closing (or discarding) a side chat tab gives the fork back to the session list.
-		onClose: (props) => {
-			const id = isTable(props) ? props.instance : undefined;
-			if (typeof id !== "string" || id === "") {
-				return;
-			}
-			const state = chats[id];
-			const meta = state ? model.readMeta(state.info) ?? state.meta : undefined;
-			if (meta) {
-				giveBack(id);
-			}
-		},
-	});
-
-	ctx.AddCommand({
-		id: "new",
-		title: t("command.new"),
-		description: t("command.description"),
-		keywords: "side chat fork aside lateral pregunta bifurcar",
-		group: t("group"),
-		section: "session",
-		bind: "mod+alt+f",
-		requiresSession: true,
-		slash: { name: "side", arguments: true },
-		run: async (input) => {
-			await start(undefined, input);
-		},
-	});
-
-	ctx.AddCommand({
-		id: "show",
-		title: t("command.show"),
-		description: t("command.show.description"),
-		keywords: "side chat show reveal restore tabs mostrar lateral",
-		group: t("group"),
-		section: "session",
-		bind: "mod+alt+shift+f",
-		requiresSession: true,
-		run: async () => {
-			const routed = sessions.Routed();
-			if (routed) {
-				setPillHidden(routed.id, undefined);
-			}
-			await showAll();
-		},
-	});
-
 	ctx.AddMenuItem({
 		menu: "session.panel",
 		id: "new",
@@ -1370,27 +926,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
-	// Ask in side chat from a message: forks its session and asks that message's text right away.
-	addMenuItem({
-		menu: "session.message",
-		id: "ask-message",
-		order: 90,
-		title: t("menu.ask"),
-		icon: "comment",
-		when: (_messageId, context) =>
-			isTable(context) && typeof context.sessionId === "string" && context.sessionId !== "",
-		run: (_messageId, context) => {
-			const sessionId = isTable(context) && typeof context.sessionId === "string" ? context.sessionId : undefined;
-			const text = isTable(context) && typeof context.text === "string" ? context.text : "";
-			task.spawn(() => start(sessionId, text));
-		},
-	});
-
 	ctx.AddCommand({
 		id: "second",
 		title: t("command.second"),
 		description: t("command.second.description"),
-		keywords: "side by side split two projects second chat dividir dos proyectos lado segundo",
+		keywords: "new chat session beside side by side split nuevo chat sesion lado dividir",
 		group: t("group"),
 		section: "session",
 		bind: "mod+alt+j",
@@ -1450,22 +990,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		run: (sessionId) => second.open(sessionId, sessions.Get(sessionId)?.serverId),
 	});
 
-	// Side chat from a session row: forks that session.
-	addMenuItem({
-		menu: "session.row",
-		id: "side-chat-row",
-		order: 90,
-		title: t("menu.title"),
-		icon: "comment",
-		run: (sessionId) => {
-			task.spawn(() => start(sessionId));
-		},
-	});
-
 	// A new session beside, from the composer's + menu.
 	addMenuItem({
 		menu: "composer.add",
-		id: "side-chat-composer",
+		id: "new-composer",
 		order: 90,
 		title: t("command.second"),
 		icon: "new-session",
@@ -1516,59 +1044,6 @@ module.exports = plugin.defineWindow((ctx) => {
 			]);
 		},
 	});
-
-	// Above the composer of a thread that has side chats: their list, to bring a closed tab back, and a new one.
-	const pillSpec = {
-		id: "chats",
-		show: (props) => {
-			const found = sideChatsOf(props.sessionId);
-			if (found.length === 0 || pillHidden(props.sessionId, found.length)) {
-				return undefined;
-			}
-			const rows = [];
-			for (const entry of found) {
-				const info = entry.info;
-				const meta = model.readMeta(info);
-				const forkId = info.id;
-				rows.push({
-					id: forkId,
-					label: meta && meta.asked ? model.preview(meta.asked, 40) : model.preview(info.title, 40),
-					icon: "comment",
-					run: () => {
-						openChat(props.sessionId, forkId);
-					},
-				});
-			}
-			rows.push({
-				id: "new",
-				label: t("pill.new"),
-				icon: "plus",
-				run: () => {
-					task.spawn(() => start());
-				},
-			});
-			// Hosts without the capsule's close button (contract < 1.16) put it away from the menu.
-			if (!canDismissPill) {
-				const count = found.length;
-				rows.push({
-					id: "hide",
-					label: t("pill.hide"),
-					icon: "close",
-					run: () => {
-						setPillHidden(props.sessionId, count);
-					},
-				});
-			}
-			return { label: t("pill.label", { count: found.length }), icon: "comment", rows };
-		},
-	};
-	if (canDismissPill) {
-		pillSpec.dismiss = (props) => {
-			setPillHidden(props.sessionId, sideChatsOf(props.sessionId).length);
-		};
-	}
-	void pillSpec;
-	// ctx.AddComposerPill(pillSpec)  -- disabled on purpose: side chats stay in Tasks / + menu, no composer chip
 
 	// Labels come from the catalog: redraw memoized rows when the language changes.
 	i18n.Changed.Connect(() => {

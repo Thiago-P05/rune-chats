@@ -1,10 +1,10 @@
-// The side chat tab draws the fork's conversation the way a session's own page draws one: the prompt as a bubble
+// A column draws its session's conversation the way a session's own page draws one: the prompt as a bubble
 // at the end, the reply as Markdown, activity as 28 pt rows, and under the words a footer that appears under the
 // pointer with Copy, the agent, the model and how long the turn took. The composer below is the session composer's
 // shape: the card, the prompt, then Add, the agent and model pickers and Send. Renders read cached server
 // resources only and never yield; actions run in handlers.
 //
-// Port notes: `view:Handler(fn)` is passed as the plain function. The api actions (send, stop, reply, start,
+// Port notes: `view:Handler(fn)` is passed as the plain function. The api actions (send, stop, reply,
 // attach, pickAgent, pickModel, pickEffort) are async in init.js; their handlers here are async and await them.
 // `api.infoFor` / `api.messagesFor` return [value, status] arrays (Luau multi-returns).
 
@@ -14,12 +14,12 @@ const question = require("./question");
 const answers = require("./answers");
 
 /**
- * Window-local state per side chat, by fork session id. Owned by init.js.
+ * Window-local state per chat, by session id. Owned by init.js.
  * @typedef {{
  *   id: string, server: string, draft?: string, asks: number, askers: Record<string, boolean>, seen: number,
  *   infoVersion: number, busy?: boolean, sending: boolean, due: number, completed: number,
- *   archiveScheduled?: boolean, scheduled: boolean, reading?: boolean, again?: boolean, failed?: string,
- *   older?: string, readingOlder?: boolean, answered?: Record<string, boolean>, info: any, messages?: any[], meta?: any,
+ *   scheduled: boolean, reading?: boolean, again?: boolean, failed?: string,
+ *   older?: string, readingOlder?: boolean, answered?: Record<string, boolean>, info: any, messages?: any[],
  *   editor?: any, expanded: Record<string, boolean>, paths: {name: string, mime: string, path: string}[],
  *   copied: { question?: string, answer?: string },
  * }} Chat
@@ -302,9 +302,9 @@ function joinNonEmpty(parts, separator) {
 }
 
 /**
- * api: { ctx, t, changed, chatFor, infoFor, metaFor, messagesFor, permissionsFor, formsFor, answerForm, dismissForm,
- *        loadOlder, retry, send, stop, reply, start, attach, detach, pickAgent, pickModel, pickEffort, variantsFor }
- * Returns the render function (view, props) => UiNode: a side chat's tab, and the second chat's column.
+ * api: { ctx, t, changed, chatFor, infoFor, messagesFor, permissionsFor, formsFor, answerForm, dismissForm,
+ *        loadOlder, retry, send, stop, reply, attach, detach, pickAgent, pickModel, pickEffort, variantsFor }
+ * Returns the render function (view, props) => UiNode: a column's chat.
  */
 function create(api) {
 	const t = api.t;
@@ -812,12 +812,12 @@ function create(api) {
 					maxW: 360,
 				}),
 				ui.button({
-					text: action ? action.text : t("missing.new"),
-					icon: action ? action.icon : "plus",
+					text: action.text,
+					icon: action.icon,
 					variant: "neutral",
 					size: "small",
 					onPress: async () => {
-						await (action ? action.run() : api.start());
+						await action.run();
 					},
 				}),
 			],
@@ -1003,22 +1003,15 @@ function create(api) {
 
 	return function (view, props) {
 		const id = props.instance;
-		if (!id || id === "") {
-			// A narrow window's drawer, or a tab without a side chat behind it.
-			return placeholder("nochat.title", t("nochat.body"));
-		}
 		const state = api.chatFor(id);
 		const [info, infoStatus] = api.infoFor(id);
 		if (infoStatus === "error" && !info) {
-			return props.onMissing
-				? placeholder("dock.missing", t("dock.missing.body"), {
-						text: t("dock.change"),
-						icon: "folder",
-						run: props.onMissing,
-					})
-				: placeholder("missing.title", t("missing.body"));
+			return placeholder("dock.missing", t("dock.missing.body"), {
+				text: t("dock.change"),
+				icon: "folder",
+				run: props.onMissing,
+			});
 		}
-		const meta = model.readMeta(info) ?? state.meta;
 		const all = api.messagesFor(id);
 		if (state.failed && !state.messages) {
 			return placeholder("timeline.failed", state.failed, {
@@ -1028,7 +1021,7 @@ function create(api) {
 			});
 		}
 		const loaded = state.messages !== undefined && state.messages !== null;
-		const visible = model.visibleMessages(all, meta);
+		const visible = model.visibleMessages(all);
 
 		const open = lastAssistantOpen(all);
 		// An end event can be missed: once the newest reply completed and none is due, the turn is over.
@@ -1036,11 +1029,11 @@ function create(api) {
 			state.busy = false;
 		}
 		const running = state.sending || state.busy === true || open;
-		const rows = model.buildRows(visible.messages, running);
+		const rows = model.buildRows(visible, running);
 		const permissions = api.permissionsFor(id);
 		const form = api.formsFor(id).find(answers.isForm);
 		const width = props.width;
-		const lang = t("tab.title");
+		const lang = t("dock.title");
 
 		// Timeline.
 		const body = [];
@@ -1055,13 +1048,7 @@ function create(api) {
 				}),
 			);
 		}
-		if (meta && loaded && rows.length === 0 && !running) {
-			body.push(
-				ui.text(t("fork.empty"), { key: "fork", size: 13, lineHeight: 20, color: "text-muted", wrap: true }),
-			);
-		}
-		// A side chat stops at its fork: what is older belongs to the chat it came from.
-		if (loaded && state.older && !(meta && visible.messages.length < all.length)) {
+		if (loaded && state.older) {
 			body.push(
 				ui.row({ key: "older", w: "full", justify: "center", pb: 16 }, [
 					ui.button({

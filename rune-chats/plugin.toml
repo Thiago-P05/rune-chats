@@ -1,0 +1,8 @@
+id = "rune-chats"
+name = "Rune Chats"
+version = "1.0.0"
+contract = "1.22"
+description = "Several chats in one window: up to three beside the main one, each with a session and project of its own."
+# server-write: create sessions, send prompts, change agent or model, stop a turn, answer permissions and questions.
+# Everything else (reading sessions, models, the UI) needs no privileged capability.
+capabilities = ["server-write"]

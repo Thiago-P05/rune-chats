@@ -1,24 +1,24 @@
 {
-  "name": "rune-sidechat",
-  "version": "0.7.0",
-  "description": "Two projects, two chats, one window: a second chat column with any project and session, plus side chats that fork the thread you are in.",
+  "name": "rune-chats",
+  "version": "1.0.0",
+  "description": "Several chats in one OpenCode Rune window, each with a session and project of its own.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/anak1n-twelf/rune-sidechat.git"
+    "url": "git+https://github.com/Thiago-P05/rune-chats.git"
   },
   "exports": {
-    "./gui-experimental": "./sidechat/plugin.toml"
+    "./gui-experimental": "./rune-chats/plugin.toml"
   },
   "files": [
-    "sidechat/plugin.toml",
-    "sidechat/*.js",
-    "sidechat/locales/en.json",
-    "sidechat/locales/es.json",
-    "sidechat/icons/comment.svg",
-    "sidechat/LICENSE",
-    "sidechat/README.md",
-    "sidechat/README.es.md",
-    "sidechat/CHANGELOG.md"
-  ]
+    "rune-chats/plugin.toml",
+    "rune-chats/*.js",
+    "rune-chats/locales/en.json",
+    "rune-chats/locales/es.json",
+    "rune-chats/icons/comment.svg",
+    "rune-chats/LICENSE",
+    "rune-chats/README.md",
+    "rune-chats/CHANGELOG.md"
+  ],
+  "private": true
 }

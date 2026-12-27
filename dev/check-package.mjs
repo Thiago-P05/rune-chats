@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Dependency-free package check: root package.json matches sidechat/plugin.toml and ships every plugin file.
+// Dependency-free package check: root package.json matches rune-chats/plugin.toml and ships every plugin file.
 // Usage: node dev/check-package.mjs
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -18,16 +18,16 @@ try {
 } catch (e) {
   fail("package.json: " + e.message);
 }
-if (pkg.name !== "rune-sidechat") fail("package.json name is not rune-sidechat: " + pkg.name);
+if (pkg.name !== "rune-chats") fail("package.json name is not rune-chats: " + pkg.name);
 if (!pkg.license) fail("package.json has no license");
 
-const manifestPath = path.join(root, "sidechat", "plugin.toml");
-if (!existsSync(manifestPath)) fail("sidechat/plugin.toml is missing");
+const manifestPath = path.join(root, "rune-chats", "plugin.toml");
+if (!existsSync(manifestPath)) fail("rune-chats/plugin.toml is missing");
 const manifest = readFileSync(manifestPath, "utf8");
 const version = (/^\s*version\s*=\s*"([^"]+)"/m.exec(manifest) || [])[1];
 if (!version) fail("plugin.toml has no version");
 if (pkg.version !== version) fail("package.json version " + pkg.version + " differs from plugin.toml " + version);
-if (!/^\s*id\s*=\s*"sidechat"/m.test(manifest)) fail("plugin.toml id is not sidechat");
+if (!/^\s*id\s*=\s*"rune-chats"/m.test(manifest)) fail("plugin.toml id is not rune-chats");
 
 const exp = pkg.exports || {};
 const gui = exp["./gui-experimental"];
@@ -76,9 +76,9 @@ const walk = (dir, base = dir) => {
   }
   return out;
 };
-const pluginFiles = walk(path.join(root, "sidechat"));
+const pluginFiles = walk(path.join(root, "rune-chats"));
 for (const rel of pluginFiles) {
-  if (!listed("sidechat/" + rel)) fail("sidechat/" + rel + " is not covered by package.json files");
+  if (!listed("rune-chats/" + rel)) fail("rune-chats/" + rel + " is not covered by package.json files");
 }
 
 console.log("ok: " + pkg.name + " " + version + " (" + pluginFiles.length + " plugin files)");

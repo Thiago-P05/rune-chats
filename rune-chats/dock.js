@@ -452,7 +452,7 @@ function create(api) {
 		if (directory) {
 			items.push({ id: "new", title: t("dock.newIn", { project: model.folderName(directory) }), icon: "new-session" });
 		}
-		const picked = await menu.OpenAsync({ anchorKey: `sidechat-dock-more:${pane.k}`, label: t("dock.more"), align: "end", items });
+		const picked = await menu.OpenAsync({ anchorKey: `rune-chats-more:${pane.k}`, label: t("dock.more"), align: "end", items });
 		if (picked === "change") {
 			startPicking(pane);
 		} else if (picked === "swap") {
@@ -508,7 +508,7 @@ function create(api) {
 		if (slots[k].picking || !id) {
 			children.push(ui.row({ grow: 1, shrink: true, minW: 0, px: 8 }, [ui.text(t("dock.pick"), TITLE)]));
 			if (id) {
-				children.push(button(`sidechat-dock-back:${k}`, "arrow-left", t("dock.back"), () => leaveList(pane)));
+				children.push(button(`rune-chats-back:${k}`, "arrow-left", t("dock.back"), () => leaveList(pane)));
 			}
 		} else {
 			const info = pane.id ? api.infoFor(id)[0] : undefined;
@@ -518,7 +518,7 @@ function create(api) {
 				ui.row(
 					PLACE,
 					{
-						key: `sidechat-dock-place:${k}`,
+						key: `rune-chats-place:${k}`,
 						label: t("dock.change"),
 						help: directory || t("dock.change"),
 						onPress: () => startPicking(pane),
@@ -533,11 +533,11 @@ function create(api) {
 				),
 			);
 			if (last && now().panes.length < MAX) {
-				children.push(button("sidechat-dock-add", "plus", t("dock.add"), api.fresh));
+				children.push(button("rune-chats-add", "plus", t("dock.add"), api.fresh));
 			}
-			children.push(button(`sidechat-dock-more:${k}`, "outline-dots", t("dock.more"), async () => more(pane)));
+			children.push(button(`rune-chats-more:${k}`, "outline-dots", t("dock.more"), async () => more(pane)));
 		}
-		children.push(button(`sidechat-dock-close:${k}`, "close", t("dock.close"), () => close(pane)));
+		children.push(button(`rune-chats-close:${k}`, "close", t("dock.close"), () => close(pane)));
 		return ui.row(HEADER, children);
 	}
 
@@ -627,7 +627,7 @@ function create(api) {
 			ui.row({ w: "full", h: 36, px: 16, gap: 8, align: "center" }, [
 				ui.icon("magnifying-glass", ICON),
 				ui.field({
-					key: `sidechat-dock-search:${pane.k}`,
+					key: `rune-chats-search:${pane.k}`,
 					editor: slot.search,
 					placeholder: t("dock.search"),
 					label: t("dock.search"),
@@ -640,7 +640,7 @@ function create(api) {
 			]),
 			ui.divider({ w: "full" }),
 			ui.listbox(
-				{ key: `sidechat-dock-list:${pane.k}`, w: "full", grow: 1, minH: 0, scrollY: true, focusGroup: true, gap: 1, px: 8, pb: 12 },
+				{ key: `rune-chats-list:${pane.k}`, w: "full", grow: 1, minH: 0, scrollY: true, focusGroup: true, gap: 1, px: 8, pb: 12 },
 				rows,
 			),
 			ui.divider({ w: "full" }),
@@ -657,7 +657,7 @@ function create(api) {
 		const k = column.panes[0].k;
 		return ui.box(
 			{
-				key: `sidechat-dock-edge:${k}`,
+				key: `rune-chats-edge:${k}`,
 				pin: { left: 0, top: 0 },
 				w: 8,
 				h: "full",
@@ -712,7 +712,7 @@ function create(api) {
 		if (slots[pane.k].picking || !id) {
 			return list(pane);
 		}
-		return ui.col({ key: `sidechat-dock:${id}`, w: "full", grow: 1, minH: 0 }, [
+		return ui.col({ key: `rune-chats:${id}`, w: "full", grow: 1, minH: 0 }, [
 			api.render(view, {
 				instance: id,
 				server: pane.server,
@@ -739,15 +739,15 @@ function create(api) {
 			const columns = arrange(panes, room);
 			const last = panes[panes.length - 1].k;
 			return ui.row(
-				{ key: "sidechat-dock", h: "full" },
+				{ key: "rune-chats", h: "full" },
 				columns.map((column) => {
 					const k = column.panes[0].k;
 					const width = drag && drag.k === k ? drag.width : column.width;
 					const height = (props.height ?? 0) / column.panes.length;
 					// The main chat's own card: its corners, its hairline and its room to the window's edges.
-					return ui.col({ key: `sidechat-dock-column:${k}`, w: width, h: "full", pr: 8, pb: 8, gap: 8 }, [
+					return ui.col({ key: `rune-chats-column:${k}`, w: width, h: "full", pr: 8, pb: 8, gap: 8 }, [
 						...column.panes.map((pane) =>
-							ui.col(CARD, { key: `sidechat-dock-pane:${pane.k}`, label: t("dock.title") }, [
+							ui.col(CARD, { key: `rune-chats-pane:${pane.k}`, label: t("dock.title") }, [
 								header(pane, pane.k === last),
 								body(view, pane, width - 8, height),
 							]),

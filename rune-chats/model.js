@@ -1,16 +1,7 @@
-// Pure side chat logic, ported from opencode-sidechat's model.ts: metadata, previews, which messages a side chat
-// shows, and the timeline rows it draws. Nothing here touches the host, so it is safe to call from a render.
+// Pure chat logic: previews, which messages a chat shows, and the timeline rows it draws. Nothing here touches the
+// host, so it is safe to call from a render.
 
 const M = {};
-
-// Kept in the forked session's own metadata, so a side chat survives reloads and app updates.
-M.META_KEY = "sidechat";
-
-/**
- * @typedef {{ parent: string, after?: string, created: number, asked?: string }} Meta
- * `after`: the last message the fork inherited: everything up to it is the parent's history.
- * `asked`: the first question, once asked: names the tab and the session.
- */
 
 const isTable = (x) => typeof x === "object" && x !== null;
 
@@ -50,42 +41,7 @@ function preview(text, max) {
 }
 M.preview = preview;
 
-// The side chat metadata of a session's info (`GET /api/session/:id`), or undefined when it is not a side chat.
-function readMeta(info) {
-	if (!isTable(info) || !isTable(info.metadata)) {
-		return undefined;
-	}
-	const raw = info.metadata[M.META_KEY];
-	if (!isTable(raw) || typeof raw.parent !== "string") {
-		return undefined;
-	}
-	return {
-		parent: raw.parent,
-		after: typeof raw.after === "string" ? raw.after : undefined,
-		created: typeof raw.created === "number" ? raw.created : 0,
-		asked: typeof raw.asked === "string" && raw.asked !== "" ? raw.asked : undefined,
-	};
-}
-M.readMeta = readMeta;
-
-// Plain data for the server: the metadata table of a session with this side chat metadata laid over it.
-function withMeta(metadata, meta) {
-	const out = {};
-	if (isTable(metadata)) {
-		for (const [key, value] of Object.entries(metadata)) {
-			out[key] = value;
-		}
-	}
-	// Luau tables drop nil fields: leave unset fields out of the payload.
-	const entry = { parent: meta.parent, created: meta.created };
-	if (meta.after !== undefined && meta.after !== null) entry.after = meta.after;
-	if (meta.asked !== undefined && meta.asked !== null) entry.asked = meta.asked;
-	out[M.META_KEY] = entry;
-	return out;
-}
-M.withMeta = withMeta;
-
-// Message kinds a side chat shows; switches, idles and compactions stay out of a short side conversation.
+// Message kinds a chat shows; switches, idles and compactions stay out.
 const SHOWN = { user: true, assistant: true, synthetic: true, shell: true };
 
 // The server's note to the model that the conversation was forked: context for the model, not for the reader.
@@ -127,52 +83,9 @@ function created(message) {
 	return isTable(message.time) && typeof message.time.created === "number" ? message.time.created : 0;
 }
 
-/**
- * Splits a forked session's messages (oldest first) into the inherited history and the side conversation. The
- * boundary is matched by id; when it is outside the loaded window (a long parent), messages made after the fork show.
- * Returns { messages, inherited } where inherited is undefined when the boundary is not in the loaded window.
- */
-function visibleMessages(all, meta) {
-	const out = [];
-	if (!meta) {
-		for (const message of all) {
-			if (shown(message)) {
-				out.push(message);
-			}
-		}
-		return { messages: out, inherited: 0 };
-	}
-	// 1-based position of the boundary, 0 when not found (as the Luau).
-	let boundary = 0;
-	if (meta.after) {
-		for (let index = 0; index < all.length; index++) {
-			if (all[index].id === meta.after) {
-				boundary = index + 1;
-				break;
-			}
-		}
-	}
-	for (let index = 0; index < all.length; index++) {
-		const message = all[index];
-		let own;
-		if (boundary > 0) {
-			own = index + 1 > boundary;
-		} else if (meta.after) {
-			own = created(message) >= meta.created;
-		} else {
-			own = true;
-		}
-		if (own && shown(message)) {
-			out.push(message);
-		}
-	}
-	let inherited = 0;
-	if (boundary > 0) {
-		inherited = boundary;
-	} else if (meta.after) {
-		inherited = undefined;
-	}
-	return { messages: out, inherited };
+// The messages a reader sees, oldest first.
+function visibleMessages(all) {
+	return all.filter(shown);
 }
 M.visibleMessages = visibleMessages;
 
@@ -197,14 +110,14 @@ M.folderName = folderName;
 
 /**
  * The sessions a reader can open, by folder: the folder used last first, and in each the newest first. Subagents
- * and side chats stay out; `query` (lower case) keeps the sessions whose title or folder contains it.
+ * stay out; `query` (lower case) keeps the sessions whose title or folder contains it.
  * Returns [{ directory, name, sessions, updated }].
  */
 function groupByFolder(list, query) {
 	const groups = new Map();
 	for (const info of list) {
 		const directory = directoryOf(info);
-		if (typeof info.id !== "string" || directory === "" || info.parentID || readMeta(info)) {
+		if (typeof info.id !== "string" || directory === "" || info.parentID) {
 			continue;
 		}
 		const name = folderName(directory);
@@ -223,17 +136,6 @@ function groupByFolder(list, query) {
 	return out.sort((a, b) => b.updated - a.updated);
 }
 M.groupByFolder = groupByFolder;
-
-// The first thing the user asked in the side chat, if anything yet.
-function firstQuestion(messages) {
-	for (const message of messages) {
-		if (message.type === "user") {
-			return message.text ?? "";
-		}
-	}
-	return "";
-}
-M.firstQuestion = firstQuestion;
 
 // A tool call's short label: its name without an MCP server prefix.
 function toolLabel(name) {
