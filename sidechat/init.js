@@ -1297,7 +1297,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		keywords: "side chat fork aside lateral pregunta bifurcar",
 		group: t("group"),
 		section: "session",
-		bind: "mod+alt+s",
+		bind: "mod+alt+f",
 		requiresSession: true,
 		slash: { name: "side", arguments: true },
 		run: async (input) => {
@@ -1312,7 +1312,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		keywords: "side chat show reveal restore tabs mostrar lateral",
 		group: t("group"),
 		section: "session",
-		bind: "mod+alt+shift+s",
+		bind: "mod+alt+shift+f",
 		requiresSession: true,
 		run: async () => {
 			const routed = sessions.Routed();
@@ -1359,7 +1359,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		keywords: "side by side split two projects second chat dividir dos proyectos lado segundo",
 		group: t("group"),
 		section: "session",
-		bind: "mod+alt+d",
+		bind: "mod+alt+j",
+		run: () => second.add(),
+	});
+
+	ctx.AddCommand({
+		id: "hide",
+		title: t("command.hide"),
+		description: t("command.hide.description"),
+		keywords: "hide show chats beside ocultar mostrar chats lado",
+		group: t("group"),
+		section: "session",
+		bind: "mod+alt+h",
 		run: () => second.toggle(),
 	});
 
@@ -1373,7 +1384,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		run: () => second.swap(),
 	});
 
-	// The second chat from the + menu, and any session from its row.
+	// Another chat beside from the + menu, and any session from its row.
 	addMenuItem({
 		menu: "session.panel",
 		id: "second",
@@ -1381,7 +1392,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		title: t("command.second"),
 		icon: "layout-right",
 		keybind: `${ctx.id}.second`,
-		run: () => second.open(),
+		run: () => second.add(),
 	});
 	addMenuItem({
 		menu: "session.row",

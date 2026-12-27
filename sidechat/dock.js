@@ -1,11 +1,14 @@
-// The second chat: a column at the window's right edge that keeps its own project and session while the main chat
-// changes tab. It draws `chat.js`'s page for that session, or a list of projects to pick one from.
+// The chats beside the main one: up to MAX columns at the window's right edge, each with its own project and session
+// while the main chat changes tab. A column draws `chat.js`'s page for its session, or a list to pick one from.
+// When the window has no room for every column, chats share one, stacked, so none is hidden.
 
 const ui = require("@opencode/ui");
 const model = require("./model");
 
 const MIN_W = 320;
-const DEFAULT_W = 480;
+const DEFAULT_W = 620;
+// Chats beside the main one.
+const MAX = 3;
 // What the main chat keeps, when the window has it.
 const MAIN_W = 360;
 // Sessions listed under a project until its "Show more".
@@ -100,8 +103,39 @@ const ICON = Object.freeze({ size: 16, color: "icon-weak" });
 const M = {};
 
 /**
+ * Where each chat goes in `room` points. Returns columns, left to right: [{ width, panes }].
+ * Widths asked for shrink together, never under MIN_W; chats that still do not fit are stacked in the last columns.
+ */
+function arrange(panes, room) {
+	const space = Math.max(MIN_W, room - MAIN_W);
+	const count = Math.min(panes.length, Math.max(1, Math.floor(space / MIN_W)));
+	const columns = [];
+	let at = 0;
+	for (let index = 0; index < count; index++) {
+		const size = Math.floor((panes.length - at) / (count - index));
+		columns.push({ width: 0, panes: panes.slice(at, at + size) });
+		at += size;
+	}
+	const asked = columns.map((column) => {
+		const width = column.panes[0].width;
+		// Until its edge is dragged, a column takes the same share of the window as the main chat.
+		const share = Math.min(DEFAULT_W, Math.floor(room / (count + 1)));
+		return Math.min(space, Math.max(MIN_W, typeof width === "number" ? width : share));
+	});
+	const extra = asked.reduce((sum, width) => sum + width - MIN_W, 0);
+	const spare = space - count * MIN_W;
+	const scale = extra > spare ? spare / extra : 1;
+	columns.forEach((column, index) => {
+		column.width = Math.floor(MIN_W + (asked[index] - MIN_W) * scale);
+	});
+	return columns;
+}
+M.arrange = arrange;
+M.MAX = MAX;
+
+/**
  * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render }
- * Returns { open(sessionId?, serverKey?), openDraft(directory, serverKey?), close, toggle, adopt(from, to) }.
+ * Returns { add(), open(sessionId, serverKey?), toggle(), swap(), adopt(from, to) }.
  */
 function create(api) {
 	const { ctx, t, changed } = api;
@@ -113,141 +147,265 @@ function create(api) {
 	const toast = ctx.GetService("Toast");
 	const workspace = ctx.GetService("Workspace");
 
-	// What the column shows, kept across restarts: { open, id?, server?, draft? (a new session's folder), width }.
-	const saved = ctx.GetService("Store").Value("dock", { open: false, width: DEFAULT_W });
-	// The list is on show over a chat that stays picked.
-	let picking = false;
-	const expanded = {};
-	const search = ctx.CreateEditor("");
-	let query = "";
-	search.Changed.Connect((text) => {
-		const next = model.trim(text).toLowerCase();
-		if (next !== query) {
-			query = next;
-			changed.Fire();
+	// What the columns show, kept across restarts: { open, panes: [{ k, id?, server?, draft?, width? }] }. `k` (0 to
+	// MAX - 1) names a pane while it lives; `draft` is a new session's folder.
+	const saved = ctx.GetService("Store").Value("beside", { open: false, panes: [] });
+	// Per pane, by `k`: its list is on show over the chat it has, its search and the projects unfolded in it.
+	const slots = [];
+	for (let k = 0; k < MAX; k++) {
+		const slot = { picking: false, expanded: {}, query: "", search: ctx.CreateEditor("") };
+		// After a plugin reload the host hands the fields back with their words.
+		if (slot.search.Text() !== "") {
+			slot.search.SetText("");
 		}
-	});
-	search.KeyPressed.Connect((key) => {
-		if (key === "Escape") {
-			leaveList();
-		} else if (key === "Enter" && query !== "") {
-			// The first match, as in the app's own search.
-			const server = api.serverKey();
-			const [all] = api.sessionsList(server);
-			const first = model.groupByFolder(all, query)[0]?.sessions[0];
-			if (first) {
-				open(first.id, server);
+		slot.search.Changed.Connect((text) => {
+			const next = model.trim(text).toLowerCase();
+			if (next !== slot.query) {
+				slot.query = next;
+				changed.Fire();
 			}
-		}
-	});
+		});
+		slot.search.KeyPressed.Connect((key) => {
+			const pane = paneAt(k);
+			if (!pane) {
+				return;
+			}
+			if (key === "Escape") {
+				leaveList(pane);
+			} else if (key === "Enter" && slot.query !== "") {
+				// The first match, as in the app's own search.
+				const server = api.serverKey();
+				const [all] = api.sessionsList(server);
+				const first = model.groupByFolder(all, slot.query)[0]?.sessions[0];
+				if (first) {
+					show(pane, first.id, server);
+				}
+			}
+		});
+		slots.push(slot);
+	}
+	// The pane used last: the one the swap command means.
+	let recent;
 	saved.Changed.Connect(() => changed.Fire());
 
 	function now() {
 		const value = saved.Get();
-		return typeof value === "object" && value !== null ? value : { open: false, width: DEFAULT_W };
-	}
-	function set(patch) {
-		const next = { ...now(), ...patch };
-		for (const key of Object.keys(next)) {
-			if (next[key] === undefined) {
-				delete next[key];
-			}
+		if (typeof value !== "object" || value === null) {
+			return { open: false, panes: [] };
 		}
-		saved.Set(next);
+		// The store may answer a list as an object keyed by position.
+		const list = Array.isArray(value.panes) ? value.panes : Object.values(value.panes ?? {});
+		const seen = {};
+		const panes = list.filter((pane) => {
+			const good = typeof pane === "object" && pane !== null && slots[pane.k] !== undefined && !seen[pane.k];
+			if (good) {
+				seen[pane.k] = true;
+			}
+			return good;
+		});
+		return { open: value.open === true && panes.length > 0, panes };
+	}
+	function set(open, panes) {
+		const clean = panes.map((pane) => {
+			const out = {};
+			for (const [key, value] of Object.entries(pane)) {
+				if (value !== undefined) {
+					out[key] = value;
+				}
+			}
+			return out;
+		});
+		saved.Set({ open, panes: clean });
 		changed.Fire();
 	}
-
-	// The chat the column shows, by the id `chat.js` knows it by; undefined while none is picked.
-	function chatId() {
-		const at = now();
-		if (at.id) {
-			return at.id;
-		}
-		return at.draft ? api.draftId(at.draft, at.server) : undefined;
+	function paneAt(k) {
+		return now().panes.find((pane) => pane.k === k);
+	}
+	function patch(k, change) {
+		set(true, now().panes.map((pane) => (pane.k === k ? { ...pane, ...change } : pane)));
 	}
 
-	function focusSoon() {
+	// The chat a pane shows, by the id `chat.js` knows it by; undefined while none is picked.
+	function chatId(pane) {
+		if (pane.id) {
+			return pane.id;
+		}
+		return pane.draft ? api.draftId(pane.draft, pane.server) : undefined;
+	}
+	function holding(id) {
+		return now().panes.find((pane) => chatId(pane) === id);
+	}
+
+	function focusSoon(k) {
+		recent = k;
 		task.delay(0.1, () => {
-			const id = chatId();
-			const editor = id && !picking && now().open ? api.chatFor(id).editor : undefined;
+			const pane = paneAt(k);
+			if (!pane || !now().open) {
+				return;
+			}
+			const id = chatId(pane);
+			if (!id || slots[k].picking) {
+				slots[k].search.Focus();
+				return;
+			}
+			const editor = api.chatFor(id).editor;
 			if (editor) {
 				editor.Focus();
 			}
 		});
 	}
 
-	function open(id, server) {
-		if (typeof id === "string" && id !== "") {
-			const key = server ?? api.serverKey();
-			api.chatFor(id, key);
-			picking = false;
-			set({ open: true, id, server: key, draft: undefined });
-			focusSoon();
+	// Another column, with its list to pick a chat from. Returns the pane, or undefined when there is no more room.
+	function addPane(change) {
+		const panes = now().panes;
+		const k = slots.findIndex((slot, index) => !panes.some((pane) => pane.k === index));
+		if (k < 0) {
+			set(true, panes);
+			toast.Show({ title: t("dock.full", { count: MAX }) });
+			return undefined;
+		}
+		slots[k].picking = false;
+		slots[k].expanded = {};
+		slots[k].search.SetText("");
+		const pane = { k, ...change };
+		set(true, [...panes, pane]);
+		focusSoon(k);
+		return pane;
+	}
+
+	function add() {
+		const { open, panes } = now();
+		const blank = panes.find((pane) => !chatId(pane));
+		if (blank || (!open && panes.length > 0)) {
+			// Bring back what was there before asking for more.
+			set(true, panes);
+			focusSoon((blank ?? panes[panes.length - 1]).k);
 			return;
 		}
-		if (!chatId()) {
-			startPicking();
-		}
-		set({ open: true });
-		focusSoon();
-	}
-
-	function openDraft(directory, server) {
-		picking = false;
-		set({ open: true, id: undefined, draft: directory, server: server ?? api.serverKey() });
-		focusSoon();
-	}
-
-	function startPicking() {
-		picking = true;
-		search.SetText("");
 		api.refreshList();
-		task.delay(0.1, () => search.Focus());
+		addPane();
 	}
 
-	function leaveList() {
-		if (picking && chatId()) {
-			picking = false;
+	// A chat is on one pane only: asked for again, its pane takes the keyboard. Returns whether it was there.
+	function reveal(id, from) {
+		const there = holding(id);
+		if (!there) {
+			return false;
+		}
+		slots[there.k].picking = false;
+		// A pane that was only asking for a chat has nothing left to show.
+		const drop = from && from.k !== there.k && !chatId(from);
+		if (from && !drop) {
+			slots[from.k].picking = false;
+		}
+		set(true, now().panes.filter((pane) => !drop || pane.k !== from.k));
+		focusSoon(there.k);
+		return true;
+	}
+
+	function show(pane, id, server) {
+		if (reveal(id, pane)) {
+			return;
+		}
+		const key = server ?? api.serverKey();
+		api.chatFor(id, key);
+		slots[pane.k].picking = false;
+		patch(pane.k, { id, server: key, draft: undefined });
+		focusSoon(pane.k);
+	}
+
+	// A session from outside the columns: in the pane still asking for one, else in another column.
+	function open(id, server) {
+		if (typeof id !== "string" || id === "") {
+			add();
+			return;
+		}
+		const key = server ?? api.serverKey();
+		if (reveal(id)) {
+			return;
+		}
+		const blank = now().panes.find((pane) => !chatId(pane));
+		if (blank) {
+			show(blank, id, key);
+			return;
+		}
+		api.chatFor(id, key);
+		addPane({ id, server: key });
+	}
+
+	function openDraft(pane, directory, server) {
+		const key = server ?? api.serverKey();
+		if (reveal(api.draftId(directory, key), pane)) {
+			return;
+		}
+		slots[pane.k].picking = false;
+		patch(pane.k, { id: undefined, draft: directory, server: key });
+		focusSoon(pane.k);
+	}
+
+	function startPicking(pane) {
+		slots[pane.k].picking = true;
+		slots[pane.k].search.SetText("");
+		api.refreshList();
+		focusSoon(pane.k);
+		changed.Fire();
+	}
+
+	function leaveList(pane) {
+		if (slots[pane.k].picking && chatId(pane)) {
+			slots[pane.k].picking = false;
 			changed.Fire();
-			focusSoon();
+			focusSoon(pane.k);
 		}
 	}
 
-	function close() {
-		set({ open: false });
+	function close(pane) {
+		slots[pane.k].picking = false;
+		const panes = now().panes.filter((other) => other.k !== pane.k);
+		set(panes.length > 0, panes);
 	}
 
+	// Hides every column, or brings them back as they were.
 	function toggle() {
-		if (now().open) {
-			close();
+		const { open, panes } = now();
+		if (open) {
+			set(false, panes);
 		} else {
-			open();
+			add();
 		}
 	}
 
 	// A draft became a session, on its first message.
 	function adopt(from, to) {
-		if (chatId() === from) {
-			set({ id: to, draft: undefined });
+		const pane = holding(from);
+		if (pane) {
+			set(now().open, now().panes.map((other) => (other.k === pane.k ? { ...other, id: to, draft: undefined } : other)));
 		}
 	}
 
-	// The main chat and this one trade places.
-	function swap() {
-		const at = now();
+	// The main chat and a pane's trade places.
+	function swap(pane) {
+		const from = pane ?? paneAt(recent) ?? now().panes.find((other) => other.id);
 		const main = sessions.Routed();
-		if (!at.id || !main || main.id === at.id) {
+		if (!from || !from.id || !main || main.id === from.id) {
 			return;
 		}
-		const opened = tabs.Open({ server: at.server, sessionId: at.id });
+		const opened = tabs.Open({ server: from.server, sessionId: from.id });
 		if (!opened) {
 			toast.Show({ title: t("dock.swapFailed"), variant: "error" });
 			return;
 		}
-		open(main.id, main.serverId);
+		const there = holding(main.id);
+		if (there) {
+			// The main chat was beside itself already: its pane stays and this one has nothing to show.
+			close(from);
+			return;
+		}
+		api.chatFor(main.id, main.serverId);
+		patch(from.k, { id: main.id, server: main.serverId, draft: undefined });
 	}
 
-	async function pickFolder() {
+	async function pickFolder(pane) {
 		let picked;
 		try {
 			picked = await workspace.PickDirectoryAsync({ title: t("dock.folder") });
@@ -255,49 +413,45 @@ function create(api) {
 			toast.Show({ title: t("dock.folderFailed"), description: String(e), variant: "error" });
 			return;
 		}
-		if (typeof picked === "string" && picked !== "") {
-			openDraft(picked);
+		if (typeof picked === "string" && picked !== "" && paneAt(pane.k)) {
+			openDraft(pane, picked);
 		}
 	}
 
-	async function more(id) {
-		const at = now();
+	async function more(pane) {
 		const main = sessions.Routed();
 		const items = [{ id: "change", title: t("dock.change"), icon: "folder" }];
-		if (at.id) {
+		if (pane.id) {
 			items.push({
 				id: "swap",
 				title: t("dock.swap"),
 				icon: "split",
-				enabled: Boolean(main && main.id !== at.id),
+				enabled: Boolean(main && main.id !== pane.id),
 			});
 			items.push({ id: "main", title: t("dock.main"), icon: "outline-square-arrow" });
 		}
-		const directory = directoryOf(id);
+		const directory = directoryOf(pane);
 		if (directory) {
 			items.push({ id: "new", title: t("dock.newIn", { project: model.folderName(directory) }), icon: "new-session" });
 		}
-		const picked = await menu.OpenAsync({ anchorKey: "sidechat-dock-more", label: t("dock.more"), align: "end", items });
+		const picked = await menu.OpenAsync({ anchorKey: `sidechat-dock-more:${pane.k}`, label: t("dock.more"), align: "end", items });
 		if (picked === "change") {
-			startPicking();
-			changed.Fire();
+			startPicking(pane);
 		} else if (picked === "swap") {
-			swap();
+			swap(pane);
 		} else if (picked === "main") {
-			tabs.Open({ server: at.server, sessionId: at.id });
-			close();
+			tabs.Open({ server: pane.server, sessionId: pane.id });
+			close(pane);
 		} else if (picked === "new") {
-			openDraft(directory, at.server);
+			openDraft(pane, directory, pane.server);
 		}
 	}
 
-	function directoryOf(id) {
-		const at = now();
-		if (at.draft) {
-			return at.draft;
+	function directoryOf(pane) {
+		if (pane.draft) {
+			return pane.draft;
 		}
-		const info = id ? api.infoFor(id)[0] : undefined;
-		return model.directoryOf(info);
+		return model.directoryOf(pane.id ? api.infoFor(pane.id)[0] : undefined);
 	}
 
 	function ago(ms) {
@@ -329,28 +483,27 @@ function create(api) {
 		return ui.row(TILE, [ui.text(Array.from(model.folderName(directory))[0]?.toUpperCase() ?? "", TILE_TEXT)]);
 	}
 
-	function header(id) {
+	function header(pane, last) {
+		const k = pane.k;
+		const id = chatId(pane);
 		const children = [];
-		if (picking || !id) {
+		if (slots[k].picking || !id) {
 			children.push(ui.row({ grow: 1, shrink: true, minW: 0, px: 8 }, [ui.text(t("dock.pick"), TITLE)]));
 			if (id) {
-				children.push(button("sidechat-dock-back", "arrow-left", t("dock.back"), leaveList));
+				children.push(button(`sidechat-dock-back:${k}`, "arrow-left", t("dock.back"), () => leaveList(pane)));
 			}
 		} else {
-			const info = now().id ? api.infoFor(id)[0] : undefined;
-			const directory = directoryOf(id);
-			const title = now().id ? (info && info.title) || t("session.untitled") : t("dock.new");
+			const info = pane.id ? api.infoFor(id)[0] : undefined;
+			const directory = directoryOf(pane);
+			const title = pane.id ? (info && info.title) || t("session.untitled") : t("dock.new");
 			children.push(
 				ui.row(
 					PLACE,
 					{
-						key: "sidechat-dock-place",
+						key: `sidechat-dock-place:${k}`,
 						label: t("dock.change"),
 						help: directory || t("dock.change"),
-						onPress: () => {
-							startPicking();
-							changed.Fire();
-						},
+						onPress: () => startPicking(pane),
 					},
 					[
 						avatar(directory),
@@ -361,27 +514,32 @@ function create(api) {
 					],
 				),
 			);
-			if (now().id) {
-				const main = sessions.Routed();
-				children.push(
-					button("sidechat-dock-swap", "split", t("dock.swap"), swap, !main || main.id === id),
-				);
+			if (last && now().panes.length < MAX) {
+				children.push(button("sidechat-dock-add", "plus", t("dock.add"), add));
 			}
-			children.push(button("sidechat-dock-more", "outline-dots", t("dock.more"), async () => more(id)));
+			children.push(button(`sidechat-dock-more:${k}`, "outline-dots", t("dock.more"), async () => more(pane)));
 		}
-		children.push(button("sidechat-dock-close", "close", t("dock.close"), close));
+		children.push(button(`sidechat-dock-close:${k}`, "close", t("dock.close"), () => close(pane)));
 		return ui.row(HEADER, children);
 	}
 
-	function list() {
+	function list(pane) {
+		const slot = slots[pane.k];
+		const query = slot.query;
+		const others = {};
+		for (const other of now().panes) {
+			if (other.k !== pane.k && other.id) {
+				others[other.id] = true;
+			}
+		}
 		const server = api.serverKey();
 		const [all, status] = api.sessionsList(server);
 		const main = sessions.Routed();
-		const current = now().id;
+		const current = pane.id;
 		const groups = model.groupByFolder(all, query);
 		const rows = [];
 		for (const group of groups) {
-			const whole = expanded[group.directory] === true || query !== "";
+			const whole = slot.expanded[group.directory] === true || query !== "";
 			const shown = whole ? group.sessions : group.sessions.slice(0, SHORT);
 			rows.push(
 				ui.row(GROUP, { key: `group:${group.directory}`, mt: rows.length === 0 ? 4 : 12 }, [
@@ -389,7 +547,7 @@ function create(api) {
 					ui.text(group.name, GROUP_NAME),
 					ui.spacer(),
 					button(`new:${group.directory}`, "plus", t("dock.newIn", { project: group.name }), () =>
-						openDraft(group.directory, server),
+						openDraft(pane, group.directory, server),
 					),
 				]),
 			);
@@ -398,6 +556,8 @@ function create(api) {
 				const children = [ui.text(info.title || t("session.untitled"), SESSION_NAME)];
 				if (main && main.id === info.id) {
 					children.push(ui.text(t("dock.isMain"), NOTE));
+				} else if (others[info.id]) {
+					children.push(ui.text(t("dock.isOpen"), NOTE));
 				} else if (live && live.busy) {
 					children.push(ui.shimmer(t("dock.working"), NOTE));
 				} else {
@@ -411,7 +571,7 @@ function create(api) {
 							selected: info.id === current,
 							fill: info.id === current ? "surface-2" : undefined,
 							label: info.title || t("session.untitled"),
-							onPress: () => open(info.id, server),
+							onPress: () => show(pane, info.id, server),
 						},
 						children,
 					),
@@ -425,7 +585,7 @@ function create(api) {
 							key: `more:${group.directory}`,
 							role: "button",
 							onPress: () => {
-								expanded[group.directory] = true;
+								slot.expanded[group.directory] = true;
 								changed.Fire();
 							},
 						},
@@ -449,8 +609,8 @@ function create(api) {
 			ui.row({ w: "full", h: 36, px: 16, gap: 8, align: "center" }, [
 				ui.icon("magnifying-glass", ICON),
 				ui.field({
-					key: "sidechat-dock-search",
-					editor: search,
+					key: `sidechat-dock-search:${pane.k}`,
+					editor: slot.search,
 					placeholder: t("dock.search"),
 					label: t("dock.search"),
 					variant: "bare",
@@ -462,27 +622,24 @@ function create(api) {
 			]),
 			ui.divider({ w: "full" }),
 			ui.listbox(
-				{ key: "sidechat-dock-list", w: "full", grow: 1, minH: 0, scrollY: true, focusGroup: true, gap: 1, px: 8, pb: 12 },
+				{ key: `sidechat-dock-list:${pane.k}`, w: "full", grow: 1, minH: 0, scrollY: true, focusGroup: true, gap: 1, px: 8, pb: 12 },
 				rows,
 			),
 			ui.divider({ w: "full" }),
 			ui.row({ w: "full", px: 8, py: 8 }, [
-				ui.button({ text: t("dock.folder"), icon: "folder-add-left", variant: "ghost", size: "small", onPress: pickFolder }),
+				ui.button({ text: t("dock.folder"), icon: "folder-add-left", variant: "ghost", size: "small", onPress: async () => pickFolder(pane) }),
 			]),
 		]);
 	}
 
-	// The width under the pointer while the edge is dragged; saved when it is let go.
-	let dragFrom;
-	let dragWidth;
-	function clamp(width, room) {
-		return Math.round(Math.max(MIN_W, Math.min(width, Math.max(MIN_W, room - MAIN_W))));
-	}
+	// The column whose edge is dragged and its width under the pointer; saved when it is let go.
+	let drag;
 
-	function edge(width, room) {
+	function edge(column, columns, room) {
+		const k = column.panes[0].k;
 		return ui.box(
 			{
-				key: "sidechat-dock-edge",
+				key: `sidechat-dock-edge:${k}`,
 				pin: { left: 0, top: 0 },
 				w: 8,
 				h: "full",
@@ -490,28 +647,34 @@ function create(api) {
 				label: t("dock.resize"),
 				onDrag: (event) => {
 					if (event.phase === "down") {
-						dragFrom = width;
+						const others = columns.reduce((sum, other) => sum + (other === column ? 0 : other.width), 0);
+						drag = { k, from: column.width, width: column.width, most: Math.max(MIN_W, room - MAIN_W - others) };
 						return;
 					}
-					if (dragFrom === undefined) {
+					if (!drag || drag.k !== k) {
 						return;
 					}
 					if (event.phase === "move") {
-						const next = clamp(dragFrom - (event.dx ?? 0), room);
-						if (next !== dragWidth) {
-							dragWidth = next;
+						const next = Math.round(Math.max(MIN_W, Math.min(drag.from - (event.dx ?? 0), drag.most)));
+						if (next !== drag.width) {
+							drag.width = next;
 							changed.Fire();
 						}
 						return;
 					}
-					const final = event.cancelled ? undefined : dragWidth;
-					dragFrom = undefined;
-					dragWidth = undefined;
-					if (final !== undefined) {
-						set({ width: final });
-					} else {
+					const { from, width } = drag;
+					drag = undefined;
+					if (event.cancelled || width === from) {
 						changed.Fire();
+						return;
 					}
+					// Every column keeps the width it shows, or the others would move when this one is let go.
+					const shown = {};
+					for (const other of columns) {
+						shown[other.panes[0].k] = other.width;
+					}
+					shown[k] = width;
+					set(true, now().panes.map((pane) => (shown[pane.k] ? { ...pane, width: shown[pane.k] } : pane)));
 				},
 			},
 			[],
@@ -526,45 +689,59 @@ function create(api) {
 		}
 	}
 
+	function body(view, pane, width, height) {
+		const id = chatId(pane);
+		if (slots[pane.k].picking || !id) {
+			return list(pane);
+		}
+		return ui.col({ key: `sidechat-dock:${id}`, w: "full", grow: 1, minH: 0 }, [
+			api.render(view, {
+				instance: id,
+				server: pane.server,
+				width,
+				height,
+				sessionId: id,
+				active: true,
+				placement: "dock",
+				onMissing: () => startPicking(pane),
+			}),
+		]);
+	}
+
 	ctx.AddSlot({
 		id: "dock",
 		at: "window.right",
 		render: (view, props) => {
-			const at = now();
+			const { open: shown, panes } = now();
 			// A phone-sized window has no room for a second chat; it comes back with the room.
-			if (!at.open || isNarrow()) {
+			if (!shown || isNarrow()) {
 				return undefined;
 			}
 			const room = typeof props.width === "number" && props.width > 0 ? props.width : 1200;
-			const width = dragWidth ?? clamp(typeof at.width === "number" ? at.width : DEFAULT_W, room);
-			const id = chatId();
-			const body =
-				picking || !id
-					? list()
-					: ui.col({ key: `sidechat-dock:${id}`, w: "full", grow: 1, minH: 0 }, [
-							api.render(view, {
-								instance: id,
-								server: at.server,
-								width: width - 8,
-								height: props.height,
-								sessionId: id,
-								active: true,
-								placement: "dock",
-								onMissing: () => {
-									startPicking();
-									changed.Fire();
-								},
-							}),
-						]);
-			// The main chat's own card: its corners, its hairline and its room to the window's edges.
-			return ui.col({ key: "sidechat-dock", w: width, h: "full", pr: 8, pb: 8 }, [
-				ui.col(CARD, { label: t("dock.title") }, [header(id), body]),
-				edge(width, room),
-			]);
+			const columns = arrange(panes, room);
+			const last = panes[panes.length - 1].k;
+			return ui.row(
+				{ key: "sidechat-dock", h: "full" },
+				columns.map((column) => {
+					const k = column.panes[0].k;
+					const width = drag && drag.k === k ? drag.width : column.width;
+					const height = (props.height ?? 0) / column.panes.length;
+					// The main chat's own card: its corners, its hairline and its room to the window's edges.
+					return ui.col({ key: `sidechat-dock-column:${k}`, w: width, h: "full", pr: 8, pb: 8, gap: 8 }, [
+						...column.panes.map((pane) =>
+							ui.col(CARD, { key: `sidechat-dock-pane:${pane.k}`, label: t("dock.title") }, [
+								header(pane, pane.k === last),
+								body(view, pane, width - 8, height),
+							]),
+						),
+						edge(column, columns, room),
+					]);
+				}),
+			);
 		},
 	});
 
-	return { open, openDraft, close, toggle, swap, adopt };
+	return { add, open, toggle, swap, adopt };
 }
 M.create = create;
 
