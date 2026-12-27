@@ -1,10 +1,10 @@
 {
   "group": "Chat",
-  "command.new": "Fork side chat",
+  "command.new": "Fork this chat (copies the conversation)",
   "command.description": "Fork this thread into a side chat and ask aside while it keeps working",
   "command.show": "Show side chats",
   "command.show.description": "Reopen the tabs of this thread's side chats",
-  "menu.title": "Fork side chat",
+  "menu.title": "Fork (copies the conversation)",
   "menu.ask": "Ask in side chat",
   "menu.description": "Ask a side question while this thread keeps working",
   "panel.title": "Side chat",
@@ -92,8 +92,8 @@
   "composer.stop": "Stop",
   "model.free": "Free",
   "model.context": "{{provider}} · {{context}} context",
-  "command.second": "Open another chat beside",
-  "command.second.description": "Adds a chat on the right, with a project of its own. Up to three besides the main one",
+  "command.second": "New chat beside",
+  "command.second.description": "Opens a new, empty session on the right, in the same project. Up to three besides the main one",
   "command.hide": "Hide or show the chats beside",
   "command.hide.description": "Puts the columns on the right away and brings them back as they were",
   "command.swap.description": "The chat beside used last becomes the main one, and the other way around",
@@ -101,7 +101,7 @@
   "dock.title": "Chat beside",
   "dock.pick": "Pick a chat",
   "dock.back": "Back to the chat",
-  "dock.add": "Open another chat beside",
+  "dock.add": "New chat beside",
   "dock.full": "There are {{count}} chats beside already. Close one to open another.",
   "dock.isOpen": "Already open",
   "dock.change": "Change chat",
@@ -153,5 +153,7 @@
   "unit.question.other": "{{count}} questions",
   "question.dismissed": "Questions dismissed",
   "timeline.interrupted": "Interrupted",
-  "fork.empty": "This chat knows the main conversation. What you ask here stays here."
+  "fork.empty": "This chat knows the main conversation. What you ask here stays here.",
+  "command.pick": "Open a session beside",
+  "command.pick.description": "Picks a session you already have, from any project, and shows it on the right"
 }

@@ -1,10 +1,10 @@
 {
   "group": "Chat",
-  "command.new": "Bifurcar chat lateral",
+  "command.new": "Bifurcar este chat (copia la conversación)",
   "command.description": "Bifurca este hilo en un chat lateral y pregunta aparte mientras sigue trabajando",
   "command.show": "Mostrar chats laterales",
   "command.show.description": "Vuelve a abrir las pestañas de los chats laterales de este hilo",
-  "menu.title": "Bifurcar chat lateral",
+  "menu.title": "Bifurcar (copia la conversación)",
   "menu.ask": "Preguntar en chat lateral",
   "menu.description": "Pregunta aparte mientras el hilo sigue trabajando",
   "panel.title": "Chat lateral",
@@ -92,8 +92,8 @@
   "composer.stop": "Detener",
   "model.free": "Gratis",
   "model.context": "{{provider}} · {{context}} de contexto",
-  "command.second": "Abrir otro chat al lado",
-  "command.second.description": "Suma un chat a la derecha, con su propio proyecto. Hasta tres además del principal",
+  "command.second": "Chat nuevo al lado",
+  "command.second.description": "Abre una sesión nueva y vacía a la derecha, en el mismo proyecto. Hasta tres además del principal",
   "command.hide": "Ocultar o mostrar los chats de al lado",
   "command.hide.description": "Esconde las columnas de la derecha y las trae de vuelta como estaban",
   "command.swap.description": "El chat de al lado que usaste último pasa a ser el principal, y al revés",
@@ -101,7 +101,7 @@
   "dock.title": "Chat al lado",
   "dock.pick": "Elige un chat",
   "dock.back": "Volver al chat",
-  "dock.add": "Abrir otro chat al lado",
+  "dock.add": "Chat nuevo al lado",
   "dock.full": "Ya hay {{count}} chats al lado. Cierra uno para abrir otro.",
   "dock.isOpen": "Ya abierto",
   "dock.change": "Cambiar de chat",
@@ -153,5 +153,7 @@
   "unit.question.other": "{{count}} preguntas",
   "question.dismissed": "Preguntas descartadas",
   "timeline.interrupted": "Interrumpido",
-  "fork.empty": "Este chat conoce la conversación principal. Lo que preguntes aquí se queda aquí."
+  "fork.empty": "Este chat conoce la conversación principal. Lo que preguntes aquí se queda aquí.",
+  "command.pick": "Abrir una sesión al lado",
+  "command.pick.description": "Elige una sesión que ya existe, de cualquier proyecto, y la muestra a la derecha"
 }

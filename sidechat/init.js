@@ -175,8 +175,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// A new session that has no id yet: its folder and server name it until the first message makes the session.
 	const DRAFT = "draft:";
-	function draftId(directory, key) {
-		return `${DRAFT}${key ?? serverKey()}\n${directory}`;
+	// `slot` tells apart the new sessions of one folder, each in a column of its own.
+	function draftId(directory, key, slot) {
+		return `${DRAFT}${key ?? serverKey()}\n${slot ?? 0}\n${directory}`;
 	}
 
 	function chatFor(id, key) {
@@ -209,7 +210,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (id.startsWith(DRAFT)) {
 			const at = id.indexOf("\n");
 			created.server = id.slice(DRAFT.length, at);
-			created.draft = id.slice(at + 1);
+			created.draft = id.slice(id.indexOf("\n", at + 1) + 1);
 			created.messages = [];
 			created.info = { location: { directory: created.draft }, ...draftModel(created.server, created.draft) };
 		}
@@ -282,6 +283,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	function infoFor(id) {
 		const state = chatFor(id);
 		if (state.draft) {
+			// The sessions its model comes from may not have been read when the draft was made.
+			if (!state.info.model) {
+				Object.assign(state.info, draftModel(state.server, state.draft));
+			}
 			return [state.info, "ready"];
 		}
 		const resource = server.Resource(`/api/session/${enc(id)}`, state.infoVersion, { server: state.server });
@@ -1219,7 +1224,36 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 		draftId,
 		render,
+		fresh: () => task.spawn(fresh),
 	});
+
+	// A new, empty session beside the main chat: its folder, server, agent and model, none of its conversation.
+	async function fresh() {
+		const id = currentSessionId();
+		if (!id) {
+			second.add();
+			return;
+		}
+		const known = sessions.Get(id);
+		const key = known?.serverId ?? serverKey();
+		const [info] = await request("GET", `/api/session/${enc(id)}`, undefined, key);
+		if (disposed) {
+			return;
+		}
+		const directory = model.directoryOf(info) || known?.directory;
+		if (!directory) {
+			second.add();
+			return;
+		}
+		const seed = {};
+		if (isTable(info) && isTable(info.model)) {
+			seed.model = info.model;
+		}
+		if (isTable(info) && typeof info.agent === "string") {
+			seed.agent = info.agent;
+		}
+		second.fresh(directory, key, seed);
+	}
 
 	ctx.AddPanel({
 		id: PANEL,
@@ -1328,11 +1362,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		id: "new",
 		// Among the app's own panels, where a new tab is looked for.
 		order: 25,
-		title: t("menu.title"),
-		icon: "comment",
-		keybind: `${ctx.id}.new`,
+		title: t("command.second"),
+		icon: "new-session",
+		keybind: `${ctx.id}.second`,
 		run: () => {
-			task.spawn(() => start());
+			task.spawn(fresh);
 		},
 	});
 
@@ -1360,6 +1394,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		group: t("group"),
 		section: "session",
 		bind: "mod+alt+j",
+		run: async () => {
+			await fresh();
+		},
+	});
+
+	ctx.AddCommand({
+		id: "pick",
+		title: t("command.pick"),
+		description: t("command.pick.description"),
+		keywords: "open session beside pick abrir sesion existente al lado elegir",
+		group: t("group"),
+		section: "session",
+		bind: "mod+alt+k",
 		run: () => second.add(),
 	});
 
@@ -1389,9 +1436,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		menu: "session.panel",
 		id: "second",
 		order: 26,
-		title: t("command.second"),
+		title: t("command.pick"),
 		icon: "layout-right",
-		keybind: `${ctx.id}.second`,
+		keybind: `${ctx.id}.pick`,
 		run: () => second.add(),
 	});
 	addMenuItem({
@@ -1415,16 +1462,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
-	// Side chat from the composer's + menu: forks the session the window is currently on.
+	// A new session beside, from the composer's + menu.
 	addMenuItem({
 		menu: "composer.add",
 		id: "side-chat-composer",
 		order: 90,
-		title: t("menu.title"),
-		icon: "comment",
+		title: t("command.second"),
+		icon: "new-session",
 		when: () => Boolean(currentSessionId()),
 		run: () => {
-			task.spawn(() => start(currentSessionId()));
+			task.spawn(fresh);
 		},
 	});
 

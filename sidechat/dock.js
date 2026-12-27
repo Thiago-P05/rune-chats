@@ -134,8 +134,8 @@ M.arrange = arrange;
 M.MAX = MAX;
 
 /**
- * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render }
- * Returns { add(), open(sessionId, serverKey?), toggle(), swap(), adopt(from, to) }.
+ * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render, fresh }
+ * Returns { add(), fresh(directory, serverKey, seed), open(sessionId, serverKey?), toggle(), swap(), adopt(from, to) }.
  */
 function create(api) {
 	const { ctx, t, changed } = api;
@@ -230,7 +230,7 @@ function create(api) {
 		if (pane.id) {
 			return pane.id;
 		}
-		return pane.draft ? api.draftId(pane.draft, pane.server) : undefined;
+		return pane.draft ? api.draftId(pane.draft, pane.server, pane.k) : undefined;
 	}
 	function holding(id) {
 		return now().panes.find((pane) => chatId(pane) === id);
@@ -273,13 +273,31 @@ function create(api) {
 		return pane;
 	}
 
+	// A new session in `directory`, in another column. `seed` is the agent and model it starts with.
+	function fresh(directory, server, seed) {
+		const blank = now().panes.find((pane) => !chatId(pane));
+		const pane = blank ?? addPane({ draft: directory, server });
+		if (!pane) {
+			return;
+		}
+		const state = api.chatFor(api.draftId(directory, server, pane.k), server);
+		// Words left there from before keep the agent and model chosen for them.
+		if (!state.editor || state.editor.Text() === "") {
+			Object.assign(state.info, seed);
+		}
+		if (blank) {
+			openDraft(blank, directory, server);
+		}
+		changed.Fire();
+	}
+
+	// One more column, with its list to pick a session from.
 	function add() {
-		const { open, panes } = now();
+		const panes = now().panes;
 		const blank = panes.find((pane) => !chatId(pane));
-		if (blank || (!open && panes.length > 0)) {
-			// Bring back what was there before asking for more.
+		if (blank) {
 			set(true, panes);
-			focusSoon((blank ?? panes[panes.length - 1]).k);
+			focusSoon(blank.k);
 			return;
 		}
 		api.refreshList();
@@ -335,9 +353,6 @@ function create(api) {
 
 	function openDraft(pane, directory, server) {
 		const key = server ?? api.serverKey();
-		if (reveal(api.draftId(directory, key), pane)) {
-			return;
-		}
 		slots[pane.k].picking = false;
 		patch(pane.k, { id: undefined, draft: directory, server: key });
 		focusSoon(pane.k);
@@ -370,6 +385,9 @@ function create(api) {
 		const { open, panes } = now();
 		if (open) {
 			set(false, panes);
+		} else if (panes.length > 0) {
+			set(true, panes);
+			focusSoon(panes[panes.length - 1].k);
 		} else {
 			add();
 		}
@@ -515,7 +533,7 @@ function create(api) {
 				),
 			);
 			if (last && now().panes.length < MAX) {
-				children.push(button("sidechat-dock-add", "plus", t("dock.add"), add));
+				children.push(button("sidechat-dock-add", "plus", t("dock.add"), api.fresh));
 			}
 			children.push(button(`sidechat-dock-more:${k}`, "outline-dots", t("dock.more"), async () => more(pane)));
 		}
@@ -741,7 +759,7 @@ function create(api) {
 		},
 	});
 
-	return { add, open, toggle, swap, adopt };
+	return { add, fresh, open, toggle, swap, adopt };
 }
 M.create = create;
 
