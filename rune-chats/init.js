@@ -711,6 +711,29 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Live updates ------------------------------------------------------------------------------------------
 
+	// A chat on show in a column has been read, as the main chat's page tells its server: only while the window has the
+	// focus, and only a session's own page (its subagents have no unread mark).
+	let focused = true;
+	async function seen(id) {
+		const state = chats[id];
+		if (!state || state.draft || !focused || disposed) {
+			return;
+		}
+		const path = `/api/session/${enc(id)}`;
+		const [info] = await request("GET", path, undefined, state.server);
+		const time = info && !info.parentID && isTable(info.time) ? info.time : {};
+		if (typeof time.idle === "number" && time.idle > (time.viewed ?? 0) && focused && second.shows(id)) {
+			await request("POST", `${path}/view`, { idle: time.idle }, state.server);
+		}
+	}
+	const seenSoon = (id) => task.delay(0.5, () => seen(id));
+	ctx.FocusChanged.Connect((on) => {
+		focused = on;
+		if (on) {
+			second.shown().forEach(seen);
+		}
+	});
+
 	const DONE = {
 		"session.execution.succeeded": true,
 		"session.execution.failed": true,
@@ -760,6 +783,9 @@ module.exports = plugin.defineWindow((ctx) => {
 			state.completed += 1;
 			state.askers = {};
 			state.asks += 1;
+			if (second.shows(id)) {
+				seenSoon(id);
+			}
 		}
 		if (INFO[event.type]) {
 			state.infoVersion += 1;
@@ -882,7 +908,15 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 		draftId,
 		render,
+		seen: seenSoon,
 		fresh: () => task.spawn(fresh),
+	});
+
+	// What other plugins may ask for: a session beside the main chat, and the room the columns take.
+	ctx.GetService("Contracts").Provide(ctx.id, {
+		version: 1,
+		open: (sessionId, server, options) => second.beside(sessionId, server, isTable(options) && options.add === true),
+		width: () => second.width(),
 	});
 
 	// A new, empty session beside the main chat: its folder, server, agent and model, none of its conversation.

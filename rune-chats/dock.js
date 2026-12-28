@@ -7,10 +7,14 @@ const model = require("./model");
 
 const MIN_W = 320;
 const DEFAULT_W = 620;
+// A chat another plugin opens starts narrower: its own panel is on show too.
+const GUEST_W = 460;
 // Chats beside the main one.
 const MAX = 3;
 // What the main chat keeps, when the window has it.
 const MAIN_W = 360;
+// With a side panel open: room for it and the sidebar too, or a second column would leave both unreadable.
+const SIDE_W = 520;
 // Sessions listed under a project until its "Show more".
 const SHORT = 4;
 
@@ -104,10 +108,10 @@ const M = {};
 
 /**
  * Where each chat goes in `room` points. Returns columns, left to right: [{ width, panes }].
- * Widths asked for shrink together, never under MIN_W; chats that still do not fit are stacked in the last columns.
+ * `kept` is what the rest of the window holds on to. Widths asked for shrink together, never under MIN_W; chats that still do not fit are stacked in the last columns.
  */
-function arrange(panes, room) {
-	const space = Math.max(MIN_W, room - MAIN_W);
+function arrange(panes, room, kept = MAIN_W) {
+	const space = Math.max(MIN_W, room - kept);
 	const count = Math.min(panes.length, Math.max(1, Math.floor(space / MIN_W)));
 	const columns = [];
 	let at = 0;
@@ -134,7 +138,7 @@ M.arrange = arrange;
 M.MAX = MAX;
 
 /**
- * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render, fresh }
+ * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render, seen(sessionId), fresh }
  * Returns { add(), fresh(directory, serverKey, seed), open(sessionId, serverKey?), toggle(), swap(), adopt(from, to) }.
  */
 function create(api) {
@@ -186,6 +190,8 @@ function create(api) {
 	}
 	// The pane used last: the one the swap command means.
 	let recent;
+	// The window's width at the last draw; 0 while no column has been drawn.
+	let room = 0;
 	saved.Changed.Connect(() => changed.Fire());
 
 	function now() {
@@ -248,6 +254,7 @@ function create(api) {
 				slots[k].search.Focus();
 				return;
 			}
+			api.seen(id);
 			const editor = api.chatFor(id).editor;
 			if (editor) {
 				editor.Focus();
@@ -349,6 +356,45 @@ function create(api) {
 		}
 		api.chatFor(id, key);
 		addPane({ id, server: key });
+	}
+
+	// For other plugins. A chat they open takes the column of the last one they opened, so going through many keeps
+	// one column; `add` asks for another. Returns whether there was somewhere to show it.
+	function beside(id, server, add) {
+		if (typeof id !== "string" || id === "" || isNarrow()) {
+			return false;
+		}
+		const guest = add ? undefined : now().panes.find((pane) => pane.guest);
+		if (reveal(id)) {
+			return true;
+		}
+		if (guest) {
+			show(guest, id, server);
+			return true;
+		}
+		const key = server ?? api.serverKey();
+		api.chatFor(id, key);
+		addPane({ id, server: key, guest: true, width: GUEST_W });
+		return true;
+	}
+
+	// The chats on show now, not the ones behind a list to pick from.
+	function shown() {
+		const { open: on, panes } = now();
+		return on && !isNarrow() ? panes.filter((pane) => !slots[pane.k].picking).map(chatId).filter(Boolean) : [];
+	}
+
+	function kept() {
+		return MAIN_W + (layout.RegionOpen() ? SIDE_W : 0);
+	}
+
+	// The points the columns take from the window now.
+	function width() {
+		const { open: on, panes } = now();
+		if (!on || room === 0 || isNarrow()) {
+			return 0;
+		}
+		return arrange(panes, room, kept()).reduce((sum, column) => sum + column.width, 0);
 	}
 
 	function openDraft(pane, directory, server) {
@@ -666,7 +712,7 @@ function create(api) {
 				onDrag: (event) => {
 					if (event.phase === "down") {
 						const others = columns.reduce((sum, other) => sum + (other === column ? 0 : other.width), 0);
-						drag = { k, from: column.width, width: column.width, most: Math.max(MIN_W, room - MAIN_W - others) };
+						drag = { k, from: column.width, width: column.width, most: Math.max(MIN_W, room - kept() - others) };
 						return;
 					}
 					if (!drag || drag.k !== k) {
@@ -735,8 +781,8 @@ function create(api) {
 			if (!shown || isNarrow()) {
 				return undefined;
 			}
-			const room = typeof props.width === "number" && props.width > 0 ? props.width : 1200;
-			const columns = arrange(panes, room);
+			room = typeof props.width === "number" && props.width > 0 ? props.width : 1200;
+			const columns = arrange(panes, room, kept());
 			const last = panes[panes.length - 1].k;
 			return ui.row(
 				{ key: "rune-chats", h: "full" },
@@ -759,7 +805,7 @@ function create(api) {
 		},
 	});
 
-	return { add, fresh, open, toggle, swap, adopt };
+	return { add, fresh, open, beside, shown, shows: (id) => shown().includes(id), width, toggle, swap, adopt };
 }
 M.create = create;
 
