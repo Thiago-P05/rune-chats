@@ -104,6 +104,27 @@ module.exports = plugin.defineWindow((ctx) => {
 		return servers.Current() ?? "local";
 	}
 
+	// The servers that can answer, by the name the app gives them; the app's own goes by this computer's.
+	const OUT = { stopped: true, auth: true, failed: true, incompatible: true };
+	function serverList() {
+		const out = [];
+		for (const one of servers.List() ?? []) {
+			if (one.current || !OUT[one.state]) {
+				out.push({ key: one.key, name: (one.key === "local" && hostName()) || one.name });
+			}
+		}
+		return out.length > 0 ? out : [{ key: serverKey(), name: "" }];
+	}
+	function hostName() {
+		const { status, json } = server.Resource("/api/info", 0, { server: "local" });
+		return status === "ready" && isTable(json) ? model.object(json)?.hostname : undefined;
+	}
+	// The server a session is on: the window's own first, then the others.
+	function serverOf(sessionId) {
+		const own = sessions.Get(sessionId)?.serverId;
+		return own ?? serverList().find(({ key }) => sessions.Get(sessionId, key))?.key;
+	}
+
 	// A new session that has no id yet: its folder and server name it until the first message makes the session.
 	const DRAFT = "draft:";
 	// `slot` tells apart the new sessions of one folder, each in a column of its own.
@@ -883,6 +904,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		pickModel,
 		pickEffort: modelPicker.openEffort,
 		variantsFor: modelPicker.variants,
+		modelInfo: modelPicker.info,
 		formsFor,
 		answerForm,
 		dismissForm,
@@ -902,6 +924,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		chatFor,
 		infoFor,
 		serverKey,
+		serverList,
 		sessionsList,
 		refreshList: () => {
 			listVersion += 1;
@@ -1021,7 +1044,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		order: 80,
 		title: t("menu.beside"),
 		icon: "layout-right",
-		run: (sessionId) => second.open(sessionId, sessions.Get(sessionId)?.serverId),
+		run: (sessionId) => second.open(sessionId, serverOf(sessionId)),
 	});
 
 	// A new session beside, from the composer's + menu.
@@ -1079,6 +1102,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
+	servers.Changed.Connect(() => {
+		changed.Fire();
+	});
 	// Labels come from the catalog: redraw memoized rows when the language changes.
 	i18n.Changed.Connect(() => {
 		changed.Fire();

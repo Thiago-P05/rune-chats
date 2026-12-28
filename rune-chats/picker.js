@@ -167,12 +167,23 @@ function create(deps) {
 		return [provider + ":" + id, variant];
 	}
 
-	// The server's `/api/model`: the catalog Models:List describes, with each model's effort ids. Returns [map, ok].
-	async function readVariants() {
-		const response = await server.RequestAsync("GET", "/api/model");
+	// A server's `/api/model`, with each model's effort ids. Returns [{ variants, rows }, ok]. `Models` only knows the
+	// catalog of the server the window works with: `rows` stands in for it on a chat of another one.
+	async function readCatalog(on) {
+		const [response, providers] = await Promise.all([
+			server.RequestAsync("GET", "/api/model", undefined, { server: on }),
+			server.RequestAsync("GET", "/api/provider", undefined, { server: on }),
+		]);
 		if (!response.ok || !isTable(response.json)) {
 			return [undefined, false];
 		}
+		const names = {};
+		for (const provider of providers.ok ? model.items(providers.json) : []) {
+			if (isTable(provider) && typeof provider.name === "string") {
+				names[provider.id] = provider.name;
+			}
+		}
+		const rows = [];
 		const out = {};
 		for (const entry of model.items(response.json)) {
 			if (isTable(entry) && typeof entry.id === "string" && typeof entry.providerID === "string") {
@@ -193,17 +204,31 @@ function create(deps) {
 					}
 				}
 				out[entry.providerID + ":" + entry.id] = variants;
+				if (entry.enabled !== false) {
+					rows.push({
+						key: entry.providerID + ":" + entry.id,
+						providerId: entry.providerID,
+						providerName: names[entry.providerID] || entry.providerID,
+						modelId: entry.id,
+						name: entry.name || entry.id,
+						free: false,
+						contextLimit: isTable(entry.limit) && typeof entry.limit.context === "number" ? entry.limit.context : undefined,
+						variants,
+					});
+				}
 			}
 		}
-		return [out, true];
+		rows.sort((a, b) => a.providerName.localeCompare(b.providerName) || a.name.localeCompare(b.name));
+		return [{ variants: out, rows }, true];
 	}
 
 	// Each server's catalog is read once, and again after a change; what a render shows stays until the new one lands.
-	const variantsByServer = {};
+	const catalogs = {};
+	const asked = {};
 	const stale = {};
 	let rereading = false;
 	models.Changed.Connect(() => {
-		for (const key of Object.keys(variantsByServer)) {
+		for (const key of Object.keys(catalogs)) {
 			stale[key] = true;
 		}
 		// The app announces several changes together.
@@ -211,42 +236,53 @@ function create(deps) {
 			rereading = true;
 			task.delay(0.5, async () => {
 				rereading = false;
-				await variantsFor();
+				await catalogFor();
 			});
 		}
 	});
 	// Reads the catalog once per server. Async: only handlers and tasks call it, never a render.
-	async function variantsFor() {
-		const key = servers.Current() ?? "local";
-		const cached = variantsByServer[key];
-		if (cached && !stale[key]) {
-			return cached;
+	async function catalogFor(key = here()) {
+		const had = catalogs[key];
+		if (had && !stale[key]) {
+			return had;
 		}
-		const [read, ok] = await readVariants();
+		const [read, ok] = await readCatalog(key).catch(() => [undefined, false]);
 		if (ok && read) {
 			delete stale[key];
-			variantsByServer[key] = read;
+			catalogs[key] = read;
+			changed.Fire();
 			return read;
 		}
-		return cached ?? {};
+		return had;
 	}
 	// What a render may read: the cache, empty until the first read lands.
-	function cachedVariants() {
-		return variantsByServer[servers.Current() ?? "local"] ?? {};
+	function cached(key) {
+		if (!catalogs[key] && !asked[key]) {
+			asked[key] = true;
+			task.spawn(() => catalogFor(key));
+		}
+		return catalogs[key] ?? { variants: {}, rows: [] };
+	}
+	function here() {
+		return servers.Current() ?? "local";
 	}
 	task.spawn(async () => {
 		for (let attempt = 1; attempt <= 5; attempt++) {
-			if (variantsByServer[servers.Current() ?? "local"]) {
+			if (catalogs[here()]) {
 				break;
 			}
-			await variantsFor();
+			await catalogFor();
 			await task.wait(2);
 		}
 	});
 
 	// The catalog as rows, in the order the app lists it so provider sections keep that order.
-	function allRows() {
-		const variants = cachedVariants();
+	function allRows(chatId) {
+		const on = deps.chatFor(chatId).server;
+		if (on !== here()) {
+			return cached(on).rows;
+		}
+		const { variants } = cached(on);
 		const out = [];
 		for (const entry of models.List()) {
 			const providerId = typeof entry.providerId === "string" ? entry.providerId : "";
@@ -590,7 +626,7 @@ function create(deps) {
 		const info = deps.infoFor(chatId)[0];
 		const [currentKey, currentVariant] = currentModel(info);
 		let found = undefined;
-		for (const candidate of allRows()) {
+		for (const candidate of allRows(chatId)) {
 			if (candidate.key === data.key) {
 				found = candidate;
 				break;
@@ -643,7 +679,7 @@ function create(deps) {
 		}
 		const info = deps.infoFor(chatId)[0];
 		const [currentKey, currentVariant] = currentModel(info);
-		return modelsStep(view, chatId, allRows(), currentKey, currentVariant);
+		return modelsStep(view, chatId, allRows(chatId), currentKey, currentVariant);
 	}
 
 	// Enter in the search field: the host fires the editor's `Submitted` for every field, not a field's `onSubmit`
@@ -667,7 +703,7 @@ function create(deps) {
 	});
 
 	async function open(chatId) {
-		await variantsFor();
+		await catalogFor(deps.chatFor(chatId).server);
 		search.SetText("");
 		state.chatId = chatId;
 		state.pending = undefined;
@@ -679,13 +715,13 @@ function create(deps) {
 
 	// The composer's effort trigger: the current model's flyout beside it.
 	async function openEffortFor(chatId) {
-		await variantsFor();
+		await catalogFor(deps.chatFor(chatId).server);
 		const info = deps.infoFor(chatId)[0];
 		const key = currentModel(info)[0];
 		if (key === "") {
 			return;
 		}
-		for (const row of allRows()) {
+		for (const row of allRows(chatId)) {
 			if (row.key === key) {
 				openEffort(chatId, row, "effort:" + chatId);
 				return;
@@ -693,8 +729,23 @@ function create(deps) {
 		}
 	}
 
-	function variants(providerId, modelId) {
-		return cachedVariants()[providerId + ":" + modelId] ?? [];
+	function variants(providerId, modelId, on) {
+		return cached(on ?? here()).variants[providerId + ":" + modelId] ?? [];
+	}
+
+	// How a model is called: the app's name for it, else the one of any server read so far.
+	function info(providerId, modelId) {
+		const known = models.Get(providerId, modelId);
+		if (isTable(known) && known.modelName && known.modelName !== modelId) {
+			return known;
+		}
+		for (const { rows } of Object.values(catalogs)) {
+			const row = rows.find((one) => one.providerId === providerId && one.modelId === modelId);
+			if (row) {
+				return { modelName: row.name, providerName: row.providerName };
+			}
+		}
+		return isTable(known) ? known : {};
 	}
 
 	function mount() {
@@ -715,6 +766,7 @@ function create(deps) {
 
 	return {
 		open,
+		info,
 		variants,
 		openEffort: openEffortFor,
 		mount,

@@ -90,6 +90,7 @@
   "dock.search": "Buscar sesiones y proyectos",
   "dock.none": "Aún no hay sesiones",
   "dock.failed": "No se pudieron leer las sesiones",
+  "dock.failedOn": "No se pudieron leer las sesiones de {{server}}",
   "dock.folder": "Abrir otra carpeta",
   "dock.folderFailed": "No se pudo abrir el selector de carpetas",
   "dock.showMore": "Ver {{count}} más",

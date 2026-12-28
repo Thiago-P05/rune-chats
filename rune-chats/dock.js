@@ -138,7 +138,7 @@ M.arrange = arrange;
 M.MAX = MAX;
 
 /**
- * api: { ctx, t, changed, chatFor, infoFor, serverKey, sessionsList(serverKey), refreshList, draftId, render, seen(sessionId), fresh }
+ * api: { ctx, t, changed, chatFor, infoFor, serverKey, serverList() -> [{ key, name }], sessionsList(serverKey), refreshList, draftId, render, seen(sessionId), fresh }
  * Returns { add(), fresh(directory, serverKey, seed), open(sessionId, serverKey?), toggle(), swap(), adopt(from, to) }.
  */
 function create(api) {
@@ -178,11 +178,9 @@ function create(api) {
 				leaveList(pane);
 			} else if (key === "Enter" && slot.query !== "") {
 				// The first match, as in the app's own search.
-				const server = api.serverKey();
-				const [all] = api.sessionsList(server);
-				const first = model.groupByFolder(all, slot.query)[0]?.sessions[0];
+				const [first] = foldersOf(slot.query).groups;
 				if (first) {
-					show(pane, first.id, server);
+					show(pane, first.sessions[0].id, first.server);
 				}
 			}
 		});
@@ -234,6 +232,8 @@ function create(api) {
 	// The chat a pane shows, by the id `chat.js` knows it by; undefined while none is picked.
 	function chatId(pane) {
 		if (pane.id) {
+			// Its server is the pane's, also after a restart with the main chat on another one.
+			api.chatFor(pane.id, pane.server);
 			return pane.id;
 		}
 		return pane.draft ? api.draftId(pane.draft, pane.server, pane.k) : undefined;
@@ -478,7 +478,8 @@ function create(api) {
 			return;
 		}
 		if (typeof picked === "string" && picked !== "" && paneAt(pane.k)) {
-			openDraft(pane, picked);
+			// The app's folder picker shows this computer's folders, whatever server the main chat is on.
+			openDraft(pane, picked, api.serverList().find((one) => one.key === "local")?.key);
 		}
 	}
 
@@ -587,6 +588,29 @@ function create(api) {
 		return ui.row(HEADER, children);
 	}
 
+	// The folders of every connected server together, the one used last first. A folder says its server's name when
+	// there are several.
+	function foldersOf(query) {
+		const all = api.serverList();
+		const groups = [];
+		const failed = [];
+		let waiting = false;
+		let any = false;
+		for (const { key, name } of all) {
+			const [found, status] = api.sessionsList(key);
+			any = any || found.length > 0;
+			if (status === "error" && found.length === 0) {
+				failed.push(name);
+			}
+			waiting = waiting || (status !== "ready" && status !== "error");
+			for (const group of model.groupByFolder(found, query)) {
+				groups.push({ ...group, server: key, serverName: all.length > 1 ? name : undefined, id: `${key}\n${group.directory}` });
+			}
+		}
+		groups.sort((a, b) => b.updated - a.updated);
+		return { groups, failed, waiting, any, several: all.length > 1 };
+	}
+
 	function list(pane) {
 		const slot = slots[pane.k];
 		const query = slot.query;
@@ -596,27 +620,26 @@ function create(api) {
 				others[other.id] = true;
 			}
 		}
-		const server = api.serverKey();
-		const [all, status] = api.sessionsList(server);
+		const { groups, failed, waiting, any, several } = foldersOf(query);
 		const main = sessions.Routed();
 		const current = pane.id;
-		const groups = model.groupByFolder(all, query);
 		const rows = [];
 		for (const group of groups) {
-			const whole = slot.expanded[group.directory] === true || query !== "";
+			const whole = slot.expanded[group.id] === true || query !== "";
 			const shown = whole ? group.sessions : group.sessions.slice(0, SHORT);
 			rows.push(
-				ui.row(GROUP, { key: `group:${group.directory}`, mt: rows.length === 0 ? 4 : 12 }, [
+				ui.row(GROUP, { key: `group:${group.id}`, mt: rows.length === 0 ? 4 : 12 }, [
 					avatar(group.directory),
 					ui.text(group.name, GROUP_NAME),
+					group.serverName ? ui.text(group.serverName, NOTE) : undefined,
 					ui.spacer(),
-					button(`new:${group.directory}`, "plus", t("dock.newIn", { project: group.name }), () =>
-						openDraft(pane, group.directory, server),
+					button(`new:${group.id}`, "plus", t("dock.newIn", { project: group.name }), () =>
+						openDraft(pane, group.directory, group.server),
 					),
 				]),
 			);
 			for (const info of shown) {
-				const live = sessions.Get(info.id, server);
+				const live = sessions.Get(info.id, group.server);
 				const children = [ui.text(info.title || t("session.untitled"), SESSION_NAME)];
 				if (main && main.id === info.id) {
 					children.push(ui.text(t("dock.isMain"), NOTE));
@@ -635,7 +658,7 @@ function create(api) {
 							selected: info.id === current,
 							fill: info.id === current ? "surface-2" : undefined,
 							label: info.title || t("session.untitled"),
-							onPress: () => show(pane, info.id, server),
+							onPress: () => show(pane, info.id, group.server),
 						},
 						children,
 					),
@@ -646,10 +669,10 @@ function create(api) {
 					ui.row(
 						SESSION,
 						{
-							key: `more:${group.directory}`,
+							key: `more:${group.id}`,
 							role: "button",
 							onPress: () => {
-								slot.expanded[group.directory] = true;
+								slot.expanded[group.id] = true;
 								changed.Fire();
 							},
 						},
@@ -661,13 +684,17 @@ function create(api) {
 		if (rows.length === 0) {
 			rows.push(
 				ui.row({ key: "none", w: "full", h: 80, center: true }, [
-					status === "ready" || all.length > 0
+					any || (!waiting && failed.length === 0)
 						? ui.text(t(query === "" ? "dock.none" : "model.none"), { size: 13, color: "text-muted" })
-						: status === "error"
+						: !waiting
 							? ui.text(t("dock.failed"), { size: 13, color: "status-danger" })
 							: ui.loader(),
 				]),
 			);
+		} else if (several) {
+			for (const name of failed) {
+				rows.push(ui.row({ key: `failed:${name}`, w: "full", h: 28, mt: 12, px: 8, align: "center" }, [ui.text(t("dock.failedOn", { server: name }), NOTE)]));
+			}
 		}
 		return ui.col({ w: "full", grow: 1, minH: 0 }, [
 			ui.row({ w: "full", h: 36, px: 16, gap: 8, align: "center" }, [

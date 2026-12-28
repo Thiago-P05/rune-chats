@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.1.1 - 2026-12-28
+
+- La lista para elegir un chat junta los de todos los servidores conectados y dice de cuál es cada carpeta. Antes solo mostraba los del servidor del chat principal.
+- Una columna usa el catálogo de modelos de su propio servidor.
+- **Abrir al lado** y las columnas guardadas conservan el servidor de cada chat.
+- **Abrir otra carpeta** abre la carpeta en esta computadora, aunque el chat principal esté en otro servidor.
+
 ## 1.1.0 - 2026-12-28
 
 - Otros plugins pueden abrir un chat en una columna (contrato `rune-chats`: `open` y `width`). Lo usa Agentes.

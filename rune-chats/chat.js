@@ -303,13 +303,12 @@ function joinNonEmpty(parts, separator) {
 
 /**
  * api: { ctx, t, changed, chatFor, infoFor, messagesFor, permissionsFor, formsFor, answerForm, dismissForm,
- *        loadOlder, retry, send, stop, reply, attach, detach, pickAgent, pickModel, pickEffort, variantsFor }
+ *        loadOlder, retry, send, stop, reply, attach, detach, pickAgent, pickModel, pickEffort, variantsFor, modelInfo }
  * Returns the render function (view, props) => UiNode: a column's chat.
  */
 function create(api) {
 	const t = api.t;
 	const i18n = api.ctx.GetService("I18n");
-	const models = api.ctx.GetService("Models");
 	const system = api.ctx.GetService("System");
 	const theme = api.ctx.GetService("Theme");
 
@@ -388,8 +387,7 @@ function create(api) {
 		if (id === "") {
 			return "";
 		}
-		const info = models.Get(provider, id);
-		return (isTable(info) ? info.modelName : undefined) ?? id;
+		return api.modelInfo(provider, id).modelName ?? id;
 	}
 
 	// The model's button, as the session composer's (`pickers/view.rs` model_trigger): the provider
@@ -399,7 +397,7 @@ function create(api) {
 			return ui.text(t("model.unknown"), GHOST_TEXT);
 		}
 		const providerId = typeof ref.providerID === "string" ? ref.providerID : "";
-		const info = models.Get(providerId, ref.id) ?? {};
+		const info = api.modelInfo(providerId, ref.id);
 		const name = info.modelName ?? ref.id;
 		const provider =
 			typeof info.providerName === "string" && info.providerName !== "" ? info.providerName : undefined;
@@ -456,7 +454,7 @@ function create(api) {
 	}
 
 	// The efforts the session's model offers (/api/model), read once per catalog by the picker.
-	function effortsOf(info) {
+	function effortsOf(info, server) {
 		if (!isTable(info) || !isTable(info.model)) {
 			return [];
 		}
@@ -466,7 +464,7 @@ function create(api) {
 		if (provider === "" || id === "") {
 			return [];
 		}
-		return api.variantsFor(provider, id);
+		return api.variantsFor(provider, id, server);
 	}
 
 	function metaLine(meta) {
@@ -963,7 +961,7 @@ function create(api) {
 		];
 		// The effort's trigger, after the model's (pickers/view.rs triggers): only for a model that has efforts,
 		// and Default, the absence of a choice, only under the pointer as the session composer shows it.
-		if (effortsOf(info).length > 0) {
+		if (effortsOf(info, state.server).length > 0) {
 			let trigger = ui.row(
 				GHOST,
 				{

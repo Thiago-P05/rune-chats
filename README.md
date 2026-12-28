@@ -14,6 +14,7 @@ Varios chats a la vez en OpenCode Rune: el principal y hasta tres más al lado, 
 - «Abrir al lado», en el menú de una sesión, la muestra en una columna, aunque sea de otro servidor.
 - La sesión nueva se crea al enviar el primer mensaje.
 - El ancho se reparte solo y se cambia arrastrando el borde de cada columna. Si no hay lugar, los chats se apilan.
+- Cada columna puede ser de un servidor distinto: la lista junta los chats de todos los conectados.
 - Con un panel lateral abierto se le reserva lugar: los chats que no entran en otra columna se apilan.
 - Un chat a la vista en una columna queda leído, igual que en el principal.
 - [Agentes](https://github.com/Thiago-P05/rune-agentes) abre acá los chats que elegís en su mapa del costado.

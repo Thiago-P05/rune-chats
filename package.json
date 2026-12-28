@@ -1,6 +1,6 @@
 {
   "name": "rune-chats",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Several chats in one OpenCode Rune window, each with a session and project of its own.",
   "license": "MIT",
   "repository": {
