@@ -1,6 +1,8 @@
 // Pure chat logic: previews, which messages a chat shows, and the timeline rows it draws. Nothing here touches the
 // host, so it is safe to call from a render.
 
+const { ofMessage: filesOf } = require("./files");
+
 const M = {};
 
 const isTable = (x) => typeof x === "object" && x !== null;
@@ -276,6 +278,7 @@ function buildRows(messages, running) {
 				key: message.id,
 				// The words typed, not the "Attached file:" lines the server adds for the model.
 				text: display && display !== "" ? display : (message.text ?? ""),
+				files: filesOf(message),
 				gap: "l",
 				// The footer under a prompt: when it was asked, and the agent and model it went with.
 				moment: isTable(message.time) ? message.time : undefined,

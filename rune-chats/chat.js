@@ -10,6 +10,7 @@
 
 const ui = require("@opencode/ui");
 const model = require("./model");
+const files = require("./files");
 const question = require("./question");
 const answers = require("./answers");
 
@@ -224,7 +225,6 @@ const CHIP_TYPE_ROW = Object.freeze({ w: "full", minH: 16, align: "center" });
 // Its remove (`attachments.rs` `remove_button`): a 16 pt circle over the card's top-right corner, under the pointer.
 const CHIP_REMOVE = Object.freeze({
 	role: "button",
-	pin: { left: 148, top: -4 },
 	w: 16,
 	h: 16,
 	radius: 8,
@@ -235,6 +235,37 @@ const CHIP_REMOVE = Object.freeze({
 });
 // One row that scrolls sideways instead of wrapping (`attachments.rs` `attachments-strip`).
 const CHIPS = Object.freeze({ w: "full", px: 8, pt: 8, pb: 4, gap: 8, scrollX: true, align: "center" });
+
+// The files of a sent message, over its bubble.
+const SENT_FILES = Object.freeze({ w: "full", gap: 8, pb: 8, wrap: true, justify: "end", align: "start" });
+const PICTURE = Object.freeze({
+	radius: 6,
+	fit: "cover",
+	placeholder: "surface-2",
+	border: "border-weak",
+	borderWidth: 0.5,
+	preview: true,
+});
+const SENT_IMAGE = Object.freeze({ ...PICTURE, w: 132, h: 88 });
+// A picture waiting in the composer (`composer/attachments/chips.rs` `THUMB`), its remove over its corner.
+const THUMB = Object.freeze({ w: 78, h: 52, hoverGroup: true });
+const THUMB_IMAGE = Object.freeze({ ...PICTURE, w: 78, h: 52 });
+// The name of an image among the words (`user_parts.rs` `mention_style`). A plugin's field holds only plain text, so
+// in the composer it is drawn before the field, and it joins the words when they are sent.
+const PROMPT_LINE = Object.freeze({
+	w: "full",
+	minH: 44,
+	pl: 16,
+	pr: 12,
+	pt: 16,
+	pb: 8,
+	gap: 4,
+	wrap: true,
+	align: "start",
+});
+const FIELD_BESIDE = Object.freeze({ grow: 1, shrink: true, minW: 60, pt: 2 });
+const FIELD_UNDER = Object.freeze({ w: "full" });
+const TAG = Object.freeze({ px: 4, gap: 4, radius: 5, fill: "surface-hover", align: "center", shrink: true, minW: 0 });
 
 const M = {};
 
@@ -260,6 +291,11 @@ function lastAssistantOpen(all) {
 	return false;
 }
 
+// Whether the words still go in one line beside the names of the images, by a rough width; else they go under them.
+function fitsBeside(text, room) {
+	return room > 60 && !text.includes("\n") && text.length * 7.5 < room;
+}
+
 /**
  * A chat's field. Enter sends and Shift+Enter writes a line, as in the session composer: a field of several lines
  * would keep Enter, so it hands the key over (`keys` in the composer) and it is sent from here.
@@ -272,10 +308,15 @@ function newEditor(state, api) {
 		editor.SetText("");
 	}
 	let empty = true;
+	let blank = true;
 	// Redraw only when the field turns empty or not: the send button's state follows it.
 	editor.Changed.Connect((text) => {
 		const now = model.trim(text) === "";
-		if (now !== empty) {
+		const crossed = state.tagged && fitsBeside(text, state.room) !== state.beside;
+		// With an image named, Backspace is the field's again as soon as it holds anything, a space included.
+		const filled = state.tagged && (text === "") !== blank;
+		blank = text === "";
+		if (now !== empty || crossed || filled) {
 			empty = now;
 			api.changed.Fire();
 		}
@@ -285,6 +326,8 @@ function newEditor(state, api) {
 			await api.send(state.id);
 		} else if (key === "Shift+Enter") {
 			editor.Insert("\n");
+		} else if (key === "Backspace") {
+			api.unmention(state.id);
 		}
 	});
 	return editor;
@@ -311,6 +354,7 @@ function create(api) {
 	const i18n = api.ctx.GetService("I18n");
 	const system = api.ctx.GetService("System");
 	const theme = api.ctx.GetService("Theme");
+	const images = api.ctx.GetService("Images");
 
 	const questions = question.create({
 		ctx: api.ctx,
@@ -545,6 +589,52 @@ function create(api) {
 		return GAP_S;
 	}
 
+	// An image's name as a tag, `size` and `line` those of the words around it.
+	function tag(key, name, size, line) {
+		return ui.row(TAG, { key, h: line }, [
+			ui.icon("outline-photo", { size, color: "text-strong" }),
+			ui.text(name, { size, lineHeight: line, color: "text-strong", truncate: true, shrink: true, minW: 0 }),
+		]);
+	}
+
+	// The image of a sent file, loaded once per chat; undefined for a file that isn't drawn.
+	function imageOf(state, row, index) {
+		const file = row.files[index];
+		if (!file.data) {
+			return undefined;
+		}
+		state.images = state.images ?? {};
+		const key = `${row.key}:${index}`;
+		if (state.images[key] === undefined) {
+			state.images[key] = images.Load(`data:${file.mime};base64,${file.data}`);
+		}
+		return state.images[key];
+	}
+
+	// The sent files, over the words: a picture shows itself and opens large, anything else is a card.
+	function sentFiles(state, row) {
+		return ui.row(SENT_FILES, { key: "files" }, row.files.map((file, index) => {
+			const image = imageOf(state, row, index);
+			if (image !== undefined && images.State(image).status !== "failed") {
+				return ui.image({ key: `file:${index}`, image, label: file.name, preview: true, ...SENT_IMAGE });
+			}
+			return ui.col(CHIP, { key: `file:${index}` }, [
+				ui.text(file.name, CHIP_TITLE),
+				ui.row(CHIP_TYPE_ROW, [ui.text(typeLabel(file.name), CHIP_TYPE)]),
+			]);
+		}));
+	}
+
+	// Part of a row's version: its files, and where each picture stands.
+	function filesVersion(state, row) {
+		return row.files
+			.map((file, index) => {
+				const image = imageOf(state, row, index);
+				return image === undefined ? "-" : images.State(image).status;
+			})
+			.join(",");
+	}
+
 	function userRow(view, state, row, width, gap) {
 		const footer = [];
 		const moment = row.moment;
@@ -560,12 +650,29 @@ function create(api) {
 			footer.push(ui.text(meta, META_CUT));
 		}
 		footer.push(copyButton(view, state, "question", row.text, `copy-question:${state.id}`));
+		const children = [];
+		if (row.files.length > 0) {
+			children.push(sentFiles(state, row));
+		}
+		const [tags, words] = files.leadingMentions(row.text, row.files);
+		if (row.text !== "" || row.files.length === 0) {
+			children.push(
+				ui.row({ w: "full" }, [
+					ui.spacer(),
+					// A column, not a row: a row gives the text its one-line width, and at the bubble's widest it ran out.
+					ui.col(BUBBLE, { key: "bubble", maxW: bubbleMax(width) }, [
+						tags.length === 0
+							? ui.text(row.text, BUBBLE_TEXT)
+							: ui.row({ wrap: true, gap: 4, align: "start" }, [
+									...tags.map((name, index) => tag(`tag:${index}`, name, 14, 21)),
+									words !== "" && ui.text(words, BUBBLE_TEXT),
+								]),
+					]),
+				]),
+			);
+		}
 		return ui.col(PROMPT, { pt: gap }, [
-			ui.row({ w: "full" }, [
-				ui.spacer(),
-				// A column, not a row: a row gives the text its one-line width, and at the bubble's widest it ran out.
-				ui.col(BUBBLE, { key: "bubble", maxW: bubbleMax(width) }, [ui.text(row.text, BUBBLE_TEXT)]),
-			]),
+			...children,
 			ui.row(PROMPT_FOOTER, [ui.spacer(), ui.row({ minW: 0, shrink: true, gap: 8, align: "center" }, footer)]),
 		]);
 	}
@@ -822,8 +929,24 @@ function create(api) {
 		);
 	}
 
+	function removeButton(state, index, label, left) {
+		return ui.row(
+			CHIP_REMOVE,
+			{
+				key: `remove:${index}`,
+				pin: { left, top: -4 },
+				label,
+				help: label,
+				onPress: () => {
+					api.detach(state.id, index);
+				},
+			},
+			[ui.icon("close", { size: 12, color: "text-on-accent" })],
+		);
+	}
+
 	function attachmentsRow(view, state) {
-		if (state.paths.length === 0) {
+		if (state.paths.length === 0 && !state.pasting) {
 			return undefined;
 		}
 		const chips = [];
@@ -832,24 +955,28 @@ function create(api) {
 			// 1-based like the Luau: keys and `api.detach` take the 1-based position.
 			const index = i0 + 1;
 			const remove = t("composer.remove", { name: path.name });
+			if (path.data && path.image === undefined) {
+				path.image = images.Load(`data:${path.mime};base64,${path.data}`);
+			}
+			if (path.image !== undefined && images.State(path.image).status !== "failed") {
+				chips.push(
+					ui.box(THUMB, { key: `path:${index}` }, [
+						ui.image({ key: "image", image: path.image, label: path.name, ...THUMB_IMAGE }),
+						removeButton(state, index, remove, 66),
+					]),
+				);
+				continue;
+			}
 			chips.push(
-				ui.box(CHIP, { key: `path:${index}`, help: path.path, helpSide: "top" }, [
+				ui.col(CHIP, { key: `path:${index}`, help: path.path ?? path.name, helpSide: "top" }, [
 					ui.text(path.name, CHIP_TITLE),
 					ui.row(CHIP_TYPE_ROW, [ui.text(typeLabel(path.name), CHIP_TYPE)]),
-					ui.row(
-						CHIP_REMOVE,
-						{
-							key: `remove:${index}`,
-							label: remove,
-							help: remove,
-							onPress: () => {
-								api.detach(state.id, index);
-							},
-						},
-						[ui.icon("close", { size: 12, color: "text-on-accent" })],
-					),
+					removeButton(state, index, remove, 148),
 				]),
 			);
+		}
+		if (state.pasting) {
+			chips.push(ui.row({ key: "pasting", w: 48, h: 48, center: true }, [ui.loader()]));
 		}
 		return ui.row(CHIPS, chips);
 	}
@@ -896,28 +1023,38 @@ function create(api) {
 		// The prompt, in the session composer's box (`composer.rs` editor-pad): bare so the card is
 		// the only surface, 16 in from the start, 16 above and 8 below.
 		// A follow-up reads differently while a turn is still running, as the session composer does.
+		const named = state.paths.filter((one) => one.mention);
+		// What the names leave of the line, for the words beside them.
+		state.tagged = named.length > 0;
+		state.room = width - 60 - named.reduce((sum, one) => sum + one.name.length * 7 + 40, 0);
+		state.beside = fitsBeside(editor.Text(), state.room);
+		const beside = state.tagged && state.beside;
 		children.push(
-			ui.field({
-				key: `field:${state.id}`,
-				editor,
-				placeholder: t(running ? "composer.placeholder.followUp" : "composer.placeholder"),
-				label: t("composer.label"),
-				variant: "bare",
-				dir: "auto",
-				w: "full",
-				minH: 44,
-				pl: 16,
-				pr: 12,
-				pt: 16,
-				pb: 8,
-				multiline: true,
-				maxH: 240,
-				keys: ["Enter", "Shift+Enter"],
-				readOnly: state.sending,
-				onSubmit: async (ev) => {
-					await api.send(state.id, ev.text);
-				},
-			}),
+			ui.row(PROMPT_LINE, { key: "prompt-line" }, [
+				...named.map((one) => tag(`tag:${one.name}`, `@${one.name}`, 13, 20)),
+				ui.col(beside ? FIELD_BESIDE : FIELD_UNDER, { key: "field-box" }, [
+					ui.field({
+						key: `field:${state.id}`,
+						editor,
+						placeholder: state.tagged ? "" : t(running ? "composer.placeholder.followUp" : "composer.placeholder"),
+						label: t("composer.label"),
+						variant: "bare",
+						dir: "auto",
+						w: "full",
+						minH: 20,
+						multiline: true,
+						maxH: 240,
+						keys: state.tagged && editor.Text() === "" ? ["Enter", "Shift+Enter", "Backspace"] : ["Enter", "Shift+Enter"],
+						readOnly: state.sending,
+						onPaste: async (ev) => {
+							await api.paste(state.id, ev);
+						},
+						onSubmit: async (ev) => {
+							await api.send(state.id, ev.text);
+						},
+					}),
+				]),
+			]),
 		);
 		const tools = [
 			ui.row(
@@ -1085,7 +1222,8 @@ function create(api) {
 							? state.copied.answer === row.text
 							: false;
 				const at = row.moment && typeof row.moment.created === "number" ? row.moment.created : 0;
-				return `${size}|${row.active}|${seconds}|${at}|${state.expanded[row.key]}|${streaming}|${copied}|${Math.floor(width / 40)}|${lang}`;
+				const sent = row.kind === "user" && row.files.length > 0 ? filesVersion(state, row) : "";
+				return `${size}|${sent}|${row.active}|${seconds}|${at}|${state.expanded[row.key]}|${streaming}|${copied}|${Math.floor(width / 40)}|${lang}`;
 			},
 			(row) => {
 				const index = positions[row.key];

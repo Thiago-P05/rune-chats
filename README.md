@@ -15,6 +15,7 @@ Varios chats a la vez en OpenCode Rune: el principal y hasta tres más al lado, 
 - La sesión nueva se crea al enviar el primer mensaje.
 - El ancho se reparte solo y se cambia arrastrando el borde de cada columna. Si no hay lugar, los chats se apilan.
 - Cada columna puede ser de un servidor distinto: la lista junta los chats de todos los conectados.
+- Para mandar imágenes o archivos (hasta 20 MB cada uno; 11 MB si los pegás como imagen o el chat es de otro servidor), pegalos con `Ctrl+V` o elegilos con el botón de adjuntar.
 - Con un panel lateral abierto se le reserva lugar: los chats que no entran en otra columna se apilan.
 - Un chat a la vista en una columna queda leído, igual que en el principal.
 - [Agentes](https://github.com/Thiago-P05/rune-agentes) abre acá los chats que elegís en su mapa del costado.
@@ -23,9 +24,9 @@ Varios chats a la vez en OpenCode Rune: el principal y hasta tres más al lado, 
 ## Instalación
 
 1. Copiá la carpeta `rune-chats/` a `%APPDATA%\rune-opencode\plugins\rune-chats`.
-2. En **Ajustes → Extensiones → Plugins**, activá **Rune Chats** y aceptá el permiso `server-write`.
+2. En **Ajustes → Extensiones → Plugins**, activá **Rune Chats** y aceptá los permisos `server-write` y `process`.
 
-Ese permiso hace falta para crear sesiones, enviar mensajes, cambiar de agente o modelo, detener un turno y responder permisos y preguntas. El plugin habla solo con los servidores de OpenCode que ya usa la app.
+`server-write` hace falta para crear sesiones, enviar mensajes, cambiar de agente o modelo, detener un turno y responder permisos y preguntas. El plugin habla solo con los servidores de OpenCode que ya usa la app. `process` lee, con un PowerShell oculto, la imagen del portapapeles al pegar y los archivos que mandás a un chat de otro servidor.
 
 Requiere OpenCode Rune con contrato de plugins 1.22 o superior.
 

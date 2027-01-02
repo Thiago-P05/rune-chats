@@ -127,5 +127,9 @@
   "question.dismissed": "Preguntas descartadas",
   "timeline.interrupted": "Interrumpido",
   "command.pick": "Abrir una sesión al lado",
-  "command.pick.description": "Elige una sesión que ya existe, de cualquier proyecto, y la muestra a la derecha"
+  "command.pick.description": "Elige una sesión que ya existe, de cualquier proyecto, y la muestra a la derecha",
+  "attach.pasteFailed": "No se pudo pegar",
+  "attach.missing": "el archivo no está en esta computadora",
+  "attach.large": "pesa más de 11 MB",
+  "attach.failed": "no se pudo leer"
 }

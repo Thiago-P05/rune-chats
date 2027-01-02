@@ -127,5 +127,9 @@
   "question.dismissed": "Questions dismissed",
   "timeline.interrupted": "Interrupted",
   "command.pick": "Open a session beside",
-  "command.pick.description": "Picks a session you already have, from any project, and shows it on the right"
+  "command.pick.description": "Picks a session you already have, from any project, and shows it on the right",
+  "attach.pasteFailed": "Could not paste",
+  "attach.missing": "the file is not on this computer",
+  "attach.large": "it is over 11 MB",
+  "attach.failed": "it could not be read"
 }

@@ -12,6 +12,7 @@ const chat = require("./chat");
 const picker = require("./picker");
 const feed = require("./feed");
 const dock = require("./dock");
+const files = require("./files");
 
 // While a reply is due and no event says so, read its newest messages this often.
 const POLL_SECONDS = 1.5;
@@ -183,10 +184,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// One request; returns [the answer's JSON, undefined], or [undefined, why it failed]. A refused call throws.
-	async function requestJson(method, path, body, key) {
+	async function requestJson(method, path, body, key, timeout) {
 		let response;
 		try {
-			response = await server.RequestAsync(method, path, body, key ? { server: key } : undefined);
+			response = await server.RequestAsync(method, path, body, key || timeout ? { server: key, timeout } : undefined);
 		} catch (e) {
 			return [undefined, String((e && e.message) || e)];
 		}
@@ -201,8 +202,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// The same, with the answer's payload out of its `data`.
-	async function request(method, path, body, key) {
-		const [json, err] = await requestJson(method, path, body, key);
+	async function request(method, path, body, key, timeout) {
+		const [json, err] = await requestJson(method, path, body, key, timeout);
 		return [err ? undefined : model.object(json), err];
 	}
 
@@ -456,8 +457,15 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	async function send(id, value) {
 		const state = chatFor(id);
+		// Enter right after Ctrl+V: the image goes with the message.
+		if (state.pasting) {
+			await state.pasting;
+			if (disposed || chats[id] !== state) {
+				return;
+			}
+		}
 		const text = model.trim(value ?? (state.editor && state.editor.Text()) ?? "");
-		const paths = state.paths;
+		const paths = [...state.paths];
 		if ((text === "" && paths.length === 0) || state.sending) {
 			return;
 		}
@@ -470,15 +478,20 @@ module.exports = plugin.defineWindow((ctx) => {
 			state.editor.SetText("");
 		}
 		changed.Fire();
-		// The prompt's body: its files go by path, and metadata.displayText keeps the bubble reading what
-		// was typed rather than the "Attached file:" lines the server adds for the model (Prompt::body_with).
 		const body = { text };
-		if (paths.length > 0) {
-			body.attachments = paths;
-			body.metadata = { displayText: text, attachments: paths };
-		}
 		const completed = state.completed;
-		const [, err] = await request("POST", `/api/session/${enc(id)}/prompt`, body, state.server);
+		let err;
+		if (paths.length > 0) {
+			const [ready, failure] = await prompt.forPrompt(paths, state.server);
+			body.files = ready;
+			body.text = ready ? files.withMentions(text, paths, ready) : text;
+			err = failure && `${failure.name}: ${t(`attach.${failure.reason}`)}`;
+		}
+		if (!err) {
+			// Files can take a while to go up to a server that is far.
+			const wait = paths.length > 0 ? 300 : undefined;
+			[, err] = await request("POST", `/api/session/${enc(id)}/prompt`, body, state.server, wait);
+		}
 		state.sending = false;
 		if (disposed) {
 			return;
@@ -496,7 +509,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			return;
 		}
 		if (paths.length > 0) {
-			state.paths = [];
+			state.paths = state.paths.filter((one) => !paths.includes(one));
 		}
 		if (state.completed === completed) {
 			state.busy = true;
@@ -552,7 +565,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		return text.slice(0, 1).toUpperCase() + text.slice(1);
 	}
 
-	// Files the server reads by path: the type says how the chip and the model read them, when a name says it.
+	// A file's type by its name: it says how the chip and the model read it.
 	const MIME = {
 		md: "text/markdown",
 		txt: "text/plain",
@@ -587,8 +600,44 @@ module.exports = plugin.defineWindow((ctx) => {
 		zip: "application/zip",
 	};
 
-	// Adds a path to a chat's next prompt; the server reads the file by path.
-	function addPath(state, raw) {
+	const prompt = files.create(ctx, enc);
+
+	// What was copied: an image, or files in the Explorer. Text is the field's own to paste.
+	async function paste(id, ev) {
+		const state = chatFor(id);
+		if (state.sending || state.pasting || (isTable(ev) && typeof ev.text === "string" && ev.text !== "")) {
+			return;
+		}
+		state.pasting = readPasted(state);
+		changed.Fire();
+		await state.pasting;
+	}
+	async function readPasted(target) {
+		const found = await prompt.clipboard();
+		target.pasting = undefined;
+		if (disposed) {
+			return;
+		}
+		changed.Fire();
+		if (found.paths) {
+			for (const path of found.paths) {
+				addPath(target, path);
+			}
+		} else if (found.data) {
+			// The lowest free number, as the session composer names them.
+			let n = 1;
+			while (target.paths.some((one) => one.name === `pasted-image-${n}.png`)) {
+				n += 1;
+			}
+			target.paths.push({ name: `pasted-image-${n}.png`, mime: "image/png", data: found.data, mention: true });
+			changed.Fire();
+		} else if (found.error !== "empty") {
+			toast.Show({ title: t("attach.pasteFailed"), description: t(`attach.${found.error}`), variant: "error" });
+		}
+	}
+
+	// Adds a path to a chat's next prompt: of this computer, or of the server when it was typed for it.
+	function addPath(state, raw, onServer) {
 		const path = model.trim(raw ?? "");
 		if (path === "") {
 			return false;
@@ -598,8 +647,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		const extMatch = /\.([A-Za-z0-9]+)$/.exec(name);
 		const extension = (extMatch ? extMatch[1] : "").toLowerCase();
 		const mime = Object.prototype.hasOwnProperty.call(MIME, extension) ? MIME[extension] : "application/octet-stream";
-		state.paths.push({ name, mime, path });
+		const added = { name, mime, path, onServer };
+		state.paths.push(added);
 		changed.Fire();
+		if (files.isPicture(mime) && !onServer) {
+			task.spawn(async () => {
+				// Only to show it: without its bytes it stays a card, and is sent the same.
+				const { data } = await prompt.read(path);
+				if (data && !disposed) {
+					added.data = data;
+					changed.Fire();
+				}
+			});
+		}
 		return true;
 	}
 
@@ -619,7 +679,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		// answered `{ path, error }`. Try the official shape first, then the fork's.
 		let picked;
 		try {
-			picked = await filePicker.PickFileAsync({ title: t("composer.add") });
+			picked = await filePicker.PickFileAsync({ title: t("composer.add"), multiple: true });
 		} catch (e) {
 			try {
 				picked = await filePicker.PickFileAsync(t("composer.add"));
@@ -652,6 +712,15 @@ module.exports = plugin.defineWindow((ctx) => {
 				return;
 			}
 			addPath(state, picked.path);
+		}
+	}
+
+	// Backspace before the words takes the last image's name out of the message; the image stays attached.
+	function unmention(id) {
+		const named = chatFor(id).paths.filter((one) => one.mention);
+		if (named.length > 0) {
+			named[named.length - 1].mention = false;
+			changed.Fire();
 		}
 	}
 
@@ -900,6 +969,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		reply,
 		attach,
 		detach,
+		paste,
+		unmention,
 		pickAgent,
 		pickModel,
 		pickEffort: modelPicker.openEffort,
@@ -1073,7 +1144,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			const state = chatFor(chatId);
 			function add() {
-				if (addPath(state, attachPathEditor.Text())) {
+				if (addPath(state, attachPathEditor.Text(), true)) {
 					attachPathEditor.SetText("");
 					popover.Close();
 				} else {

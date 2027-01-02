@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.2.0 - 2026-12-31
+
+- Las imágenes y los archivos adjuntos llegan al modelo. Antes se enviaban en un campo que OpenCode ignora: el mensaje salía solo con el texto.
+- `Ctrl+V` pega una imagen del portapapeles o archivos copiados en el Explorador.
+- Un archivo de esta computadora se puede adjuntar en un chat de otro servidor.
+- La imagen se ve en el cuadro antes de enviarla, con su nombre (`@pasted-image-1.png`) junto al texto, como en el chat principal.
+- El mensaje enviado muestra sus imágenes y archivos.
+- El botón de adjuntar permite elegir varios archivos.
+- Permiso nuevo: `process`, para leer el portapapeles y los archivos que van a otro servidor (Windows).
+
 ## 1.1.1 - 2026-12-28
 
 - La lista para elegir un chat junta los de todos los servidores conectados y dice de cuál es cada carpeta. Antes solo mostraba los del servidor del chat principal.
